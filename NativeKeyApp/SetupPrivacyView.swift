@@ -45,6 +45,16 @@ struct SetupPrivacyView: View {
                     }
                 }
 
+                Section("Open-Source Credits") {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("SymSpell — Wolf Garbe (MIT License)")
+                            .font(.subheadline.weight(.semibold))
+                        Text("Powers nativekey's offline Symmetric Delete autocorrect and 25,000-word English frequency dictionary. See THIRD_PARTY_NOTICES.md in the repo.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
                 Section {
                     Button("Erase All Local nativekey Data", role: .destructive) {
                         SharedStore.shared.clearAllData()
