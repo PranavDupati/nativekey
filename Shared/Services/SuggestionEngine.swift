@@ -37,7 +37,7 @@ public final class SuggestionEngine {
         "only", "open", "other", "over", "please", "people", "phone", "plan", "pretty", "quick",
         "really", "right", "ready", "send", "soon", "some", "sure", "still", "should", "sounds",
         "time", "today", "tomorrow", "think", "things", "very", "yeah", "your", "you're", "clipboard",
-        "Apple", "iPhone", "iPad", "Swift", "Xcode", "NativeKey"
+        "Apple", "iPhone", "iPad", "Swift", "Xcode", "nativekey"
     ]
 
     #if canImport(UIKit)

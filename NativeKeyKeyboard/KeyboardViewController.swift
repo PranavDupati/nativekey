@@ -36,7 +36,7 @@ final class KeyboardKeysSurface: UIView {
     }
 }
 
-/// NativeKey custom keyboard extension built for iOS 26/27 & iPadOS 26/27.
+/// nativekey custom keyboard extension built for iOS 26/27 & iPadOS 26/27.
 /// Uses a single-layer native Liquid Glass layout with:
 /// - Zero blank top space (tight top bar hugging iOS 27's rounded sheet)
 /// - Unified multi-touch engine (two-thumb rollover, Voronoi nearest-key hit-testing, zero-rebuild Shift)
@@ -1201,7 +1201,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func captureCurrentPasteboard(silent: Bool) {
         guard hasFullAccess else {
             if !silent {
-                clipboardStatusMessage = "Enable Allow Full Access in Settings → General → Keyboard → Keyboards → NativeKey."
+                clipboardStatusMessage = "Enable Allow Full Access in Settings → General → Keyboard → Keyboards → nativekey."
                 clipboardDrawer.update(
                     items: clipboardStore.items,
                     isDark: isDarkTheme,

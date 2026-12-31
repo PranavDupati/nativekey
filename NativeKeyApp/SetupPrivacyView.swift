@@ -7,11 +7,11 @@ struct SetupPrivacyView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Enable NativeKey on iPhone & iPad") {
+                Section("Enable nativekey on iPhone & iPad") {
                     StepRow(number: "1", title: "Open Settings", detail: "Go to Settings → General → Keyboard → Keyboards.")
-                    StepRow(number: "2", title: "Add NativeKey", detail: "Tap “Add New Keyboard…” and select NativeKey.")
+                    StepRow(number: "2", title: "Add nativekey", detail: "Tap “Add New Keyboard…” and select nativekey.")
                     StepRow(number: "3", title: "Optional: Allow Full Access", detail: "Required ONLY if you want to read the iOS system clipboard (for Paste & Save Copied). Typing works 100% offline without it.")
-                    StepRow(number: "4", title: "Switch with 🌐", detail: "Hold or tap the globe icon in any app to switch to NativeKey.")
+                    StepRow(number: "4", title: "Switch with 🌐", detail: "Hold or tap the globe icon in any app to switch to nativekey.")
                 }
 
                 Section("100% Offline & Privacy Guarantee") {
@@ -22,31 +22,31 @@ struct SetupPrivacyView: View {
                     Text("Current storage: \(SharedStore.shared.storageDescription)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    Text("Honest note: iOS bundles clipboard reading (UIPasteboard) and network access under the single “Allow Full Access” switch. NativeKey contains zero networking code; leave Full Access OFF if you want iOS itself to kernel-block all access outside the sandbox.")
+                    Text("Honest note: iOS bundles clipboard reading (UIPasteboard) and network access under the single “Allow Full Access” switch. nativekey contains zero networking code; leave Full Access OFF if you want iOS itself to kernel-block all access outside the sandbox.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
 
                 Section("Honest iOS Platform Notes") {
                     DisclosureGroup("Why no App Group sync on free signing?") {
-                        Text("Apple's free 7-day Personal Team signing doesn't include App Group entitlements by default. NativeKey gracefully keeps its own persistent clipboard history & settings inside the keyboard sandbox, and automatically upgrades to shared App Group sync when signed with a paid Apple Developer account.")
+                        Text("Apple's free 7-day Personal Team signing doesn't include App Group entitlements by default. nativekey gracefully keeps its own persistent clipboard history & settings inside the keyboard sandbox, and automatically upgrades to shared App Group sync when signed with a paid Apple Developer account.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     DisclosureGroup("Bottom Emoji & Dictation Row") {
-                        Text("NativeKey places zero custom buttons in the bottom row so iOS's native Globe/Emoji and Dictation microphone controls have full unobstructed space. All NativeKey actions live cleanly in the customizable top bar (left & right sides).")
+                        Text("nativekey places zero custom buttons in the bottom row so iOS's native Globe/Emoji and Dictation microphone controls have full unobstructed space. All nativekey actions live cleanly in the customizable top bar (left & right sides).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                     DisclosureGroup("How do Undo & Redo work?") {
-                        Text("Because Apple does not expose the host app's UndoManager to custom keyboards, NativeKey tracks your typing bursts and deletions locally inside the current session so Undo and Redo work in every app.")
+                        Text("Because Apple does not expose the host app's UndoManager to custom keyboards, nativekey tracks your typing bursts and deletions locally inside the current session so Undo and Redo work in every app.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
                 }
 
                 Section {
-                    Button("Erase All Local NativeKey Data", role: .destructive) {
+                    Button("Erase All Local nativekey Data", role: .destructive) {
                         SharedStore.shared.clearAllData()
                         viewModel.settings = .default
                         viewModel.clipboardStore.clearAll()

@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct LiveDemoMacApp: App {
     var body: some Scene {
-        WindowGroup("NativeKey — iOS 27 & iPadOS 27 Live Demo") {
+        WindowGroup("nativekey — iOS 27 & iPadOS 27 Live Demo") {
             LiveDemoRootView()
                 .frame(minWidth: 1180, minHeight: 720)
         }
@@ -53,7 +53,7 @@ struct LiveDemoRootView: View {
         HStack(spacing: 0) {
             VStack(spacing: 14) {
                 HStack(spacing: 12) {
-                    Text("NativeKey Live Visual Demo")
+                    Text("nativekey Live Visual Demo")
                         .font(.title3.weight(.semibold))
                     Picker("Device", selection: $deviceFrame) {
                         ForEach(DeviceFrame.allCases) { frame in

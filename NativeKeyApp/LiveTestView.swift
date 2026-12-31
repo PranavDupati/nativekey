@@ -17,12 +17,12 @@ struct LiveTestView: View {
                     .pickerStyle(.segmented)
 
                     if useRealKeyboard {
-                        TextField("Tap here, then switch to NativeKey using 🌐", text: $realInputText, axis: .vertical)
+                        TextField("Tap here, then switch to nativekey using 🌐", text: $realInputText, axis: .vertical)
                             .textFieldStyle(.roundedBorder)
                             .lineLimit(3...6)
                             .focused($isRealFieldFocused)
 
-                        Text("After enabling NativeKey in Settings → General → Keyboard → Keyboards, tap the 🌐 globe key on the bottom-left to type with the live extension.")
+                        Text("After enabling nativekey in Settings → General → Keyboard → Keyboards, tap the 🌐 globe key on the bottom-left to type with the live extension.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     } else {
@@ -88,7 +88,7 @@ struct LiveTestView: View {
                 }
             }
             .background(Color(.systemGroupedBackground))
-            .navigationTitle("NativeKey")
+            .navigationTitle("nativekey")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {

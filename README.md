@@ -1,4 +1,4 @@
-# NativeKey
+# nativekey
 
 A free, open-source, **100% offline** custom keyboard for **iOS 26/27** and **iPadOS 26/27**, built on Apple's official Liquid Glass design APIs (`UIInputViewController`, `UIGlassEffect`, SF Pro, SF Symbols, continuous corners).
 
@@ -25,7 +25,7 @@ A free, open-source, **100% offline** custom keyboard for **iOS 26/27** and **iP
    xcodegen generate
    ```
 4. Open `NativeKey.xcodeproj`, select **`NativeKey`** (iPhone/iPad) or **`NativeKeyLiveDemo`** (Mac), and press **Run (`⌘R`)**.
-5. On iPhone/iPad: *Settings → General → Keyboard → Keyboards → Add New Keyboard… → NativeKey* (optionally toggle **Allow Full Access** to enable cross-app clipboard reading).
+5. On iPhone/iPad: *Settings → General → Keyboard → Keyboards → Add New Keyboard… → nativekey* (optionally toggle **Allow Full Access** to enable cross-app clipboard reading).
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) and [PRIVACY.md](PRIVACY.md) for guidelines and offline guarantees.
 

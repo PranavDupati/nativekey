@@ -164,7 +164,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
 
         emptyLabel.text = hasFullAccess
             ? "No clips saved yet.\nCopy text anywhere, then tap “Save Copied”."
-            : "Clipboard access needs Full Access enabled\nin Settings → General → Keyboard → Keyboards → NativeKey."
+            : "Clipboard access needs Full Access enabled\nin Settings → General → Keyboard → Keyboards → nativekey."
         emptyLabel.textColor = secondary
         emptyLabel.isHidden = !items.isEmpty
         tableView.isHidden = items.isEmpty

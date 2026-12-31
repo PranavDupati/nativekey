@@ -21,7 +21,7 @@ final class AppViewModel: ObservableObject {
         }
     }
     @Published var clipboardStore: ClipboardStore
-    @Published var playgroundText: String = "Hey! Testing NativeKey, with dedicated comma and period keys."
+    @Published var playgroundText: String = "Hey! Testing nativekey, with dedicated comma and period keys."
 
     init() {
         self.settings = SharedStore.shared.loadSettings()

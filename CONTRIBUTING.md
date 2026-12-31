@@ -1,4 +1,4 @@
-# Contributing to NativeKey
+# Contributing to nativekey
 
 Thanks for helping build a fast, free, offline-first iOS & iPadOS keyboard!
 
