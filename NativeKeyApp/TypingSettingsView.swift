@@ -41,6 +41,7 @@ struct TypingSettingsView: View {
                 Section("Typing") {
                     Toggle("Auto-Capitalize Sentences", isOn: $viewModel.settings.autoCapitalize)
                     Toggle("Double-Space Inserts Period", isOn: $viewModel.settings.doubleSpacePeriod)
+                    Toggle("Pull-Down Key Flicks", isOn: $viewModel.settings.enableKeyFlicks)
                     Toggle("Dedicated Comma (,) & Period (.) Keys", isOn: $viewModel.settings.showCommaAndPeriod)
                 }
 

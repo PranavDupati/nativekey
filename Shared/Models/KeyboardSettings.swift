@@ -36,6 +36,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var iPadFloatingMode: Bool = false
     public var enableHaptics: Bool = true
     public var enableKeyPopups: Bool = true
+    public var enableKeyFlicks: Bool = true
     public var autoCapitalize: Bool = true
     public var enableAutocorrect: Bool = true
     public var autocorrectIntensity: AutocorrectIntensity = .balanced
@@ -73,6 +74,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         iPadFloatingMode = try values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode) ?? iPadFloatingMode
         enableHaptics = try values.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? enableHaptics
         enableKeyPopups = try values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups) ?? enableKeyPopups
+        enableKeyFlicks = try values.decodeIfPresent(Bool.self, forKey: .enableKeyFlicks) ?? enableKeyFlicks
         autoCapitalize = try values.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? autoCapitalize
         enableAutocorrect = try values.decodeIfPresent(Bool.self, forKey: .enableAutocorrect) ?? enableAutocorrect
         autocorrectIntensity = try values.decodeIfPresent(AutocorrectIntensity.self, forKey: .autocorrectIntensity) ?? (enableAutocorrect ? .balanced : .off)

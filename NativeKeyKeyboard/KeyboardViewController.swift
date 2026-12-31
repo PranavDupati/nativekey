@@ -897,25 +897,38 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 continue
             }
 
-            // SWIPE TYPING takes priority whenever the finger travels laterally across keys —
-            // including promoting out of an accidental `.flick` if a downward swipe curves sideways!
-            let swipeStartThreshold = max(36.0, averageLetterKeyWidth * 1.02)
-            let lateralCancelThreshold = max(18.0, averageLetterKeyWidth * 0.54)
+            // Record points continuously while moving on letters so a promoted swipe keeps its full curve.
+            if currentPage == .letters, case .character = session.initialKey.spec.kind {
+                if let lastSaved = session.points.last {
+                    if hypot(point.x - lastSaved.x, point.y - lastSaved.y) >= 2.0 {
+                        session.points.append(point)
+                    }
+                } else {
+                    session.points.append(point)
+                }
+            }
+
+            // SWIPE TYPING takes priority whenever the finger travels laterally OR past one row height —
+            // including promoting out of `.flick` so vertical swipes like Q→A→S or T→G→H NEVER insert digits!
+            let rowHeight = max(36.0, session.initialKey.bounds.height)
+            let swipeStartThreshold = max(32.0, averageLetterKeyWidth * 0.90)
+            let flickMaxLateral = max(13.0, averageLetterKeyWidth * 0.36)
+            let flickMaxDrop = rowHeight * 0.92
             let hoveredKey = nearestKey(to: point)
             let crossedOtherKey = (hoveredKey != nil && hoveredKey !== session.initialKey)
 
             if currentPage == .letters, case .character = session.initialKey.spec.kind {
                 if session.mode == .swipe {
-                    session.points.append(point)
                     renderSwipeTrail(points: session.points)
                     continue
                 }
 
-                // Promote pending OR accidental downward flick into swipe as soon as the finger
-                // sweeps sideways across keys (fixes "the", "you", "that", etc. inserting digits!).
+                let movedLaterally = abs(dx) > flickMaxLateral
+                let droppedPastRow = dy > flickMaxDrop
                 let shouldPromoteFromFlick = (session.mode == .flick) &&
-                    (abs(dx) > lateralCancelThreshold || totalDist > swipeStartThreshold * 1.25)
-                let shouldStartSwipe = (session.mode == .pending) && totalDist > swipeStartThreshold && crossedOtherKey
+                    (movedLaterally || droppedPastRow || totalDist > swipeStartThreshold * 1.15)
+                let shouldStartSwipe = (session.mode == .pending) &&
+                    ((totalDist > swipeStartThreshold && crossedOtherKey) || !settings.enableKeyFlicks && totalDist > 22 && crossedOtherKey)
 
                 if shouldPromoteFromFlick || shouldStartSwipe {
                     session.mode = .swipe
@@ -924,20 +937,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     if longPressOwner == id { cancelLongPress() }
                     hideCallout()
                     session.initialKey.setPressed(false)
-                    session.points = [session.startPoint, point]
+                    if session.points.count < 2 {
+                        session.points = [session.startPoint, point]
+                    }
                     renderSwipeTrail(points: session.points)
                     continue
                 }
             }
 
-            // Check STRICT VERTICAL DOWN-FLICK for quick numbers/symbols (works on BOTH iPhone & iPad!).
-            if session.mode == .pending || session.mode == .flick {
+            // Check STRICT VERTICAL DOWN-FLICK (stays tight within a single key column & single row height).
+            if settings.enableKeyFlicks && (session.mode == .pending || session.mode == .flick) {
                 if session.initialKey.spec.flickLabel != nil,
-                   dy > 14 && abs(dx) < lateralCancelThreshold && dy > abs(dx) * 1.85 {
+                   dy > 15 && dy <= flickMaxDrop && abs(dx) < flickMaxLateral && dy > abs(dx) * 2.2 {
                     session.mode = .flick
                     if longPressOwner == id { cancelLongPress() }
                     hideCallout()
-                    let progress = max(0, min(1, (dy - 8) / 20.0))
+                    let progress = max(0, min(1, (dy - 10) / 18.0))
                     session.initialKey.setFlickProgress(progress)
                     if dy > 22 && !session.flickTriggered {
                         session.flickTriggered = true
@@ -1817,6 +1832,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settings.showCommaAndPeriod = enabled
         SharedStore.shared.saveSettings(settings)
         rebuildKeys()
+    }
+
+    func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool) {
+        settings.enableKeyFlicks = enabled
+        SharedStore.shared.saveSettings(settings)
     }
 
     func settingsDrawerDidClose() {
