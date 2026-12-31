@@ -29,6 +29,7 @@ public final class AutocorrectEngine: Sendable {
     private let deleteTable: [UInt64]
     private let bigramPriors: [Float] // 26×26 letter-transition weights (L1D-resident, 2.7 KiB)
     private let ignoredWordsInSession = OSAllocatedUnfairLock(initialState: Set<String>())
+    private let learnedWords = OSAllocatedUnfairLock(initialState: SharedStore.shared.loadLearnedWords())
 
     /// Flat 26×26 QWERTY substitution cost table (fits in <3 KiB of L1D cache).
     private static let qwertyDist: [Float] = {
@@ -307,6 +308,21 @@ public final class AutocorrectEngine: Sendable {
         ignoredWordsInSession.withLock { _ = $0.insert(lower) }
     }
 
+    /// Persists a user-kept word (reverted autocorrect or quoted literal tap) locally across sessions.
+    public func rememberWord(_ word: String) {
+        let lower = word.lowercased()
+        guard lower.count >= 2 && lower.count <= 24,
+              lower.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { return }
+        ignoredWordsInSession.withLock { _ = $0.insert(lower) }
+        let snapshot = learnedWords.withLock { set -> Set<String>? in
+            guard set.insert(lower).inserted else { return nil }
+            return set
+        }
+        if let snapshot {
+            SharedStore.shared.saveLearnedWords(snapshot)
+        }
+    }
+
     public func clearSessionIgnores() {
         ignoredWordsInSession.withLock { $0.removeAll() }
     }
@@ -360,7 +376,8 @@ public final class AutocorrectEngine: Sendable {
         guard allASCII else { return nil }
 
         let lower = rawWord.lowercased()
-        let isIgnored = ignoredWordsInSession.withLock { $0.contains(lower) }
+        let isIgnored = ignoredWordsInSession.withLock { $0.contains(lower) } ||
+            learnedWords.withLock { $0.contains(lower) }
         if isIgnored { return nil }
 
         // These spellings have common literal meanings, including the acronym ID.

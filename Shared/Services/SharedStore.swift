@@ -10,6 +10,8 @@ public final class SharedStore: @unchecked Sendable {
 
     private let settingsKey = "nativekey.settings.v1"
     private let clipboardKey = "nativekey.clipboard.v1"
+    private let learnedWordsKey = "nativekey.learnedWords.v1"
+    private let maxLearnedWords = 200
 
     public let userDefaults: UserDefaults
     public let isUsingAppGroup: Bool
@@ -58,9 +60,20 @@ public final class SharedStore: @unchecked Sendable {
         }
     }
 
+    public func loadLearnedWords() -> Set<String> {
+        guard let list = userDefaults.array(forKey: learnedWordsKey) as? [String] else { return [] }
+        return Set(list.prefix(maxLearnedWords).map { $0.lowercased() })
+    }
+
+    public func saveLearnedWords(_ words: Set<String>) {
+        let trimmed = Array(words.sorted().prefix(maxLearnedWords))
+        userDefaults.set(trimmed, forKey: learnedWordsKey)
+    }
+
     public func clearAllData() {
         userDefaults.removeObject(forKey: settingsKey)
         userDefaults.removeObject(forKey: clipboardKey)
+        userDefaults.removeObject(forKey: learnedWordsKey)
     }
 
     public var storageDescription: String {

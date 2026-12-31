@@ -6,23 +6,181 @@ import Foundation
 @MainActor
 public final class SuggestionEngine {
     private static let starterWords = ["I", "The", "I'm", "And", "We"]
+
+    /// Fast 2-word context hints matching everyday native iOS QuickType phrases.
+    private static let twoWordHints: [String: [String]] = [
+        "on my": ["way", "phone", "mind"],
+        "thank you": ["so", "for", "very"],
+        "see you": ["soon", "later", "tomorrow"],
+        "talk to": ["you", "me", "them"],
+        "going to": ["be", "do", "the"],
+        "want to": ["go", "be", "see"],
+        "need to": ["go", "get", "be"],
+        "have to": ["go", "be", "do"],
+        "trying to": ["get", "figure", "find"],
+        "would be": ["great", "nice", "good"],
+        "will be": ["there", "back", "in"],
+        "i have": ["a", "to", "no"],
+        "i think": ["it", "we", "you"],
+        "i love": ["you", "it", "this"],
+        "i am": ["on", "not", "going"],
+        "i will": ["be", "let", "send"],
+        "i can": ["do", "be", "send"],
+        "i just": ["got", "saw", "wanted"],
+        "how are": ["you", "things", "they"],
+        "how was": ["it", "your", "the"],
+        "what are": ["you", "we", "they"],
+        "what is": ["the", "your", "it"],
+        "let me": ["know", "see", "check"],
+        "give me": ["a", "some", "the"],
+        "have a": ["good", "great", "nice"],
+        "it was": ["so", "a", "great"],
+        "that is": ["so", "a", "why"],
+        "sounds like": ["a", "fun", "it"],
+        "looks like": ["a", "it", "it's"],
+        "happy to": ["help", "see", "hear"],
+        "sorry for": ["the", "not", "being"],
+        "no worries": ["at", "I", "we"],
+        "no problem": ["at", "I", "thanks"],
+        "up to": ["you", "me", "date"],
+        "back in": ["a", "the", "5"],
+        "out of": ["the", "my", "town"],
+        "a lot": ["of", "better", "more"],
+        "one of": ["the", "my", "those"],
+        "in the": ["morning", "afternoon", "evening"],
+        "at the": ["same", "end", "moment"],
+        "for the": ["first", "best", "next"]
+    ]
+
+    /// Everyday English single-word next-word hints (compact, zero extra RAM, O(1) lookup).
     private static let nextWordHints: [String: [String]] = [
         "i": ["am", "think", "will", "just", "love"],
         "i'm": ["on", "going", "not", "here", "good"],
+        "i'll": ["be", "let", "send", "check", "do"],
+        "i've": ["been", "got", "seen", "had", "done"],
+        "i'd": ["love", "like", "rather", "be", "say"],
+        "you": ["are", "can", "want", "have", "know"],
+        "you're": ["welcome", "right", "going", "good", "not"],
+        "we": ["are", "can", "should", "have", "will"],
+        "we're": ["going", "on", "all", "good", "not"],
+        "they": ["are", "have", "were", "can", "will"],
+        "he": ["is", "was", "has", "said", "will"],
+        "she": ["is", "was", "has", "said", "will"],
+        "it": ["is", "was", "will", "looks", "sounds"],
+        "it's": ["a", "not", "so", "going", "been"],
+        "that": ["is", "was", "would", "sounds", "looks"],
+        "that's": ["a", "so", "great", "fine", "true"],
+        "this": ["is", "was", "one", "week", "morning"],
         "the": ["best", "way", "new", "same", "first"],
+        "a": ["good", "great", "lot", "few", "little"],
+        "an": ["hour", "issue", "update", "option", "email"],
+        "to": ["be", "go", "get", "see", "make"],
+        "in": ["the", "a", "my", "time", "touch"],
+        "on": ["my", "the", "your", "time", "it"],
+        "at": ["the", "all", "home", "work", "least"],
+        "for": ["the", "you", "me", "a", "now"],
+        "with": ["you", "me", "the", "us", "that"],
+        "from": ["the", "my", "here", "now", "home"],
+        "about": ["it", "the", "that", "you", "to"],
+        "of": ["the", "course", "it", "my", "this"],
+        "and": ["I", "the", "we", "you", "it"],
+        "but": ["I", "it", "the", "we", "not"],
+        "or": ["we", "you", "not", "maybe", "the"],
+        "if": ["you", "I", "we", "it", "that"],
+        "when": ["you", "I", "we", "are", "is"],
+        "while": ["I", "we", "you", "it", "the"],
+        "before": ["I", "we", "you", "the", "it"],
+        "after": ["the", "work", "that", "I", "we"],
+        "is": ["it", "the", "that", "a", "this"],
+        "are": ["you", "we", "they", "there", "all"],
+        "was": ["so", "a", "just", "not", "it"],
+        "were": ["you", "they", "we", "all", "just"],
+        "be": ["there", "able", "back", "great", "fine"],
+        "been": ["a", "great", "good", "busy", "there"],
+        "have": ["a", "to", "you", "not", "some"],
+        "has": ["been", "a", "to", "not", "the"],
+        "had": ["a", "to", "the", "no", "some"],
+        "do": ["you", "not", "it", "that", "we"],
+        "did": ["you", "not", "it", "they", "that"],
+        "don't": ["know", "have", "think", "worry", "want"],
+        "can't": ["wait", "believe", "even", "do", "make"],
+        "won't": ["be", "have", "work", "let", "forget"],
+        "didn't": ["know", "get", "see", "mean", "have"],
+        "can": ["you", "I", "we", "it", "be"],
+        "could": ["you", "be", "we", "I", "not"],
+        "should": ["be", "we", "I", "have", "do"],
+        "would": ["be", "love", "you", "like", "have"],
+        "will": ["be", "do", "let", "send", "get"],
+        "want": ["to", "me", "you", "some", "the"],
+        "need": ["to", "a", "some", "help", "the"],
+        "going": ["to", "home", "out", "well", "now"],
+        "got": ["it", "a", "to", "the", "back"],
+        "get": ["it", "the", "a", "back", "some"],
+        "make": ["sure", "it", "a", "sense", "me"],
+        "know": ["what", "if", "how", "when", "that"],
+        "think": ["so", "it", "we", "you", "that"],
+        "like": ["to", "a", "it", "that", "this"],
+        "love": ["it", "you", "this", "that", "to"],
+        "hope": ["you", "it", "so", "we", "that"],
+        "feel": ["free", "like", "good", "better", "so"],
+        "just": ["wanted", "got", "saw", "checking", "letting"],
+        "really": ["good", "like", "appreciate", "nice", "need"],
+        "very": ["good", "much", "nice", "soon", "well"],
+        "so": ["much", "good", "happy", "sorry", "excited"],
+        "not": ["sure", "yet", "really", "at", "even"],
+        "too": ["much", "late", "bad", "good", "far"],
+        "all": ["good", "set", "the", "day", "right"],
+        "right": ["now", "away", "back", "here", "there"],
         "thank": ["you", "you!", "god", "heavens", "goodness"],
+        "thanks": ["so", "for", "a", "again", "man"],
+        "please": ["let", "send", "check", "do", "tell"],
+        "sorry": ["for", "about", "I", "to", "that"],
+        "happy": ["to", "birthday", "friday", "new", "with"],
+        "hey": ["there", "how", "can", "are", "just"],
+        "hi": ["there", "how", "just", "everyone", "all"],
+        "hello": ["there", "everyone", "how", "I'm", "all"],
+        "sure": ["thing", "I", "no", "we", "let's"],
+        "yes": ["please", "I", "of", "that", "we"],
+        "no": ["problem", "worries", "way", "I", "thanks"],
+        "maybe": ["we", "I", "tomorrow", "later", "next"],
         "see": ["you", "what", "how", "if", "this"],
         "how": ["are", "is", "about", "many", "long"],
-        "are": ["you", "we", "they", "there", "all"],
-        "on": ["my", "the", "your", "time", "it"],
-        "my": ["way", "phone", "iPad", "friend", "mind"],
-        "can": ["you", "I", "we", "it", "be"],
+        "what": ["is", "are", "time", "about", "do"],
+        "where": ["are", "is", "did", "can", "you"],
+        "why": ["not", "is", "did", "are", "would"],
         "let": ["me", "us", "it", "them", "him"],
         "let's": ["go", "do", "try", "see", "meet"],
         "good": ["morning", "night", "idea", "job", "luck"],
         "sounds": ["good", "great", "awesome", "fun", "fair"],
-        "what": ["is", "are", "time", "about", "do"],
-        "where": ["are", "is", "did", "can", "you"]
+        "looks": ["good", "great", "like", "nice", "awesome"],
+        "my": ["way", "phone", "iPad", "friend", "mind"],
+        "your": ["time", "help", "day", "message", "way"],
+        "call": ["me", "you", "back", "later", "soon"],
+        "text": ["me", "you", "back", "later", "soon"],
+        "send": ["me", "it", "you", "the", "over"],
+        "come": ["over", "back", "with", "on", "home"],
+        "meet": ["you", "up", "at", "later", "tomorrow"],
+        "next": ["week", "time", "day", "month", "year"],
+        "last": ["night", "week", "time", "one", "day"],
+        "back": ["in", "to", "soon", "home", "later"],
+        "still": ["on", "here", "working", "need", "good"],
+        "also": ["I", "let", "if", "we", "can"]
+    ]
+
+    /// Direct contraction completions so typing "dont" surfaces "don't" immediately in slot 1.
+    private static let contractionMap: [String: String] = [
+        "im": "I'm", "ive": "I've", "id": "I'd",
+        "dont": "don't", "cant": "can't", "wont": "won't",
+        "didnt": "didn't", "isnt": "isn't", "arent": "aren't",
+        "wasnt": "wasn't", "werent": "weren't", "havent": "haven't",
+        "hasnt": "hasn't", "hadnt": "hadn't", "wouldnt": "wouldn't",
+        "couldnt": "couldn't", "shouldnt": "shouldn't",
+        "youre": "you're", "theyre": "they're", "youve": "you've",
+        "weve": "we've", "theyve": "they've", "youll": "you'll",
+        "theyll": "they'll", "hes": "he's", "shes": "she's",
+        "thats": "that's", "whats": "what's", "whos": "who's",
+        "wheres": "where's", "theres": "there's", "heres": "here's",
+        "lets": "let's"
     ]
 
     private static let extraTerms: [String] = [
@@ -63,8 +221,11 @@ public final class SuggestionEngine {
         }
 
         if context.hasSuffix(" ") || context.hasSuffix("\n") {
-            let previousWord = Self.lookupKey(Self.extractLastWordBeforeWhitespace(from: context))
-            if !startsSentence, let hints = Self.nextWordHints[previousWord] {
+            let previousTwo = Self.extractLastTwoWordsBeforeWhitespace(from: context)
+            if !startsSentence, let key2 = previousTwo.bigram, let hints2 = Self.twoWordHints[key2] {
+                return Array(hints2.prefix(maxCount))
+            }
+            if !startsSentence, let last = previousTwo.last, let hints = Self.nextWordHints[last] {
                 return Array(hints.prefix(maxCount))
             }
             return starters
@@ -83,6 +244,11 @@ public final class SuggestionEngine {
         }
         var results: [String] = []
         results.reserveCapacity(maxCount)
+
+        if let contraction = Self.contractionMap[lower] {
+            let formatted = contraction.hasPrefix("I") ? contraction : cased(contraction, preservesCase: false)
+            results.append(formatted)
+        }
 
         for entry in bucket where entry.lower.hasPrefix(lower) {
             let formatted = cased(entry.raw, preservesCase: entry.preservesCase)
@@ -127,26 +293,33 @@ public final class SuggestionEngine {
         return String(context[start...])
     }
 
-    /// Reverse scan for the last word before trailing whitespace without allocating a word array.
-    private static func extractLastWordBeforeWhitespace(from context: String) -> String {
+    /// Reverse scan for the last 1–2 words before trailing whitespace without allocating a word array.
+    private static func extractLastTwoWordsBeforeWhitespace(from context: String) -> (bigram: String?, last: String?) {
         var end = context.endIndex
         while end > context.startIndex {
             let prev = context.index(before: end)
-            if context[prev].isWhitespace {
-                end = prev
-            } else {
-                break
-            }
+            if context[prev].isWhitespace { end = prev } else { break }
         }
-        var start = end
-        while start > context.startIndex {
-            let prev = context.index(before: start)
-            if context[prev].isWhitespace {
-                break
-            } else {
-                start = prev
-            }
+        var start1 = end
+        while start1 > context.startIndex {
+            let prev = context.index(before: start1)
+            if context[prev].isWhitespace { break } else { start1 = prev }
         }
-        return String(context[start..<end])
+        guard start1 < end else { return (nil, nil) }
+        let w1 = lookupKey(String(context[start1..<end]))
+
+        var end2 = start1
+        while end2 > context.startIndex {
+            let prev = context.index(before: end2)
+            if context[prev].isWhitespace { end2 = prev } else { break }
+        }
+        var start2 = end2
+        while start2 > context.startIndex {
+            let prev = context.index(before: start2)
+            if context[prev].isWhitespace { break } else { start2 = prev }
+        }
+        guard start2 < end2 else { return (nil, w1) }
+        let w2 = lookupKey(String(context[start2..<end2]))
+        return ("\(w2) \(w1)", w1)
     }
 }

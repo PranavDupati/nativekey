@@ -135,6 +135,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private var historyContext: EditContext?
     private var suggestionContext: EditContext?
+    private var autoSpaceContext: EditContext?
     private var swipedWord: String?
     private var activeSessions: [ObjectIdentifier: TouchSession] = [:]
 
@@ -1259,7 +1260,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
             case .flick:
                 if session.flickTriggered, let flickGlyph = visibleFlickLabel(for: session.initialKey.spec) {
-                    insertKeyText(flickGlyph)
+                    if flickGlyph == "!" || flickGlyph == "?" {
+                        insertPunctuation(flickGlyph)
+                    } else {
+                        insertKeyText(flickGlyph)
+                    }
                 } else {
                     commitTap(for: session)
                 }
@@ -1318,10 +1323,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
         case .comma:
-            insertKeyText(",")
+            insertPunctuation(",")
 
         case .period:
-            insertKeyText(".")
+            insertPunctuation(".")
 
         case .space:
             handleSpaceTap()
@@ -1594,6 +1599,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         updateAutoCapitalization()
     }
 
+    /// Trims a trailing space automatically inserted by a prediction tap or swipe word
+    /// when the user immediately types `,`, `.`, `!`, or `?` (matching native iOS QuickType).
+    private func insertPunctuation(_ mark: String) {
+        if let autoCtx = autoSpaceContext, autoCtx == editContext,
+           let before = textDocumentProxy.documentContextBeforeInput,
+           before.hasSuffix(" "),
+           let prev = before.dropLast().last, !prev.isWhitespace {
+            autoSpaceContext = nil
+            replaceSuffix(" ", with: mark)
+            updateAutoCapitalization()
+            return
+        }
+        autoSpaceContext = nil
+        insertKeyText(mark)
+    }
+
     private func handleSpaceTap() {
         let now = Date()
         validateHistory()
@@ -1622,7 +1643,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         validateHistory()
         if let auto = lastAutocorrect, historyContext != nil, historyTracker.canUndo,
            textDocumentProxy.documentContextBeforeInput?.hasSuffix(auto.corrected + auto.trailing) == true {
-            autocorrectEngine?.ignoreForSession(auto.original)
+            AutocorrectEngine.shared.rememberWord(auto.original)
             replayHistory(undo: true)
             return
         }
@@ -2236,11 +2257,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let old = swipedWord ?? SuggestionEngine.extractCurrentWord(from: before)
         if let pending = pendingAutocorrect, old == pending.original,
            suggestion == "“\(pending.original)”" {
-            autocorrectEngine?.ignoreForSession(old)
+            AutocorrectEngine.shared.rememberWord(old)
             insertText(" ")
+            autoSpaceContext = editContext
         } else {
             let space = old.isEmpty && needsSpaceBeforeWord(in: before) ? " " : ""
             replaceSuffix(old, with: space + suggestion + " ")
+            autoSpaceContext = editContext
         }
         updateAutoCapitalization()
     }
