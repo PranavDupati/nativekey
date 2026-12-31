@@ -138,6 +138,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var autoSpaceContext: EditContext?
     private var swipedWord: String?
     private var activeSessions: [ObjectIdentifier: TouchSession] = [:]
+    // Cached per-field traits & spell-check results eliminate synchronous XPC/UITextChecker stalls per keystroke.
+    private var cachedTraitsDocID: UUID?
+    private var cachedAutocorrectAllowed: Bool = true
+    private var cachedAutocapType: UITextAutocapitalizationType = .sentences
+    private var spellCheckCache: [String: Bool] = [:]
+    private var pendingRefreshScheduled: Bool = false
 
     // MARK: - Layout & Views
     private let sheetContainer = UIView()
@@ -257,6 +263,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settings = newSettings
         currentPage = startPage
         showingPredictions = false
+        invalidateFieldTraitsCache()
         inputModeButton.isHidden = !needsInputModeSwitchKey
         clipboardStore.reload()
         clipboardStatusMessage = nil
@@ -297,6 +304,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         swipeTrailLayer.path = nil
         swipeTrailLayer.opacity = 0
         autocorrectEngine?.clearSessionIgnores()
+        spellCheckCache.removeAll(keepingCapacity: false)
         shadowBefore = ""
     }
 
@@ -331,6 +339,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
+        invalidateFieldTraitsCache()
         validateHistory()
         updateAutoCapitalization()
         refreshSuggestions()
@@ -970,17 +979,34 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     // MARK: - Adaptive Dynamic Key-Target Hit Testing (AOSP LatinIME + CHI 2010 Bayesian Resizing)
-    private func isAutocorrectAllowedForField() -> Bool {
+    private func invalidateFieldTraitsCache() {
+        cachedTraitsDocID = nil
+    }
+
+    private func refreshFieldTraitsIfNeeded() {
         let proxy = textDocumentProxy
-        guard proxy.autocorrectionType != .no,
-              proxy.isSecureTextEntry != true else { return false }
-        switch proxy.keyboardType {
-        case .URL, .emailAddress, .webSearch, .numberPad, .decimalPad,
-             .phonePad, .namePhonePad, .asciiCapableNumberPad:
-            return false
-        default:
-            return true
+        let docID = proxy.documentIdentifier
+        guard cachedTraitsDocID != docID else { return }
+        cachedTraitsDocID = docID
+        cachedAutocapType = proxy.autocapitalizationType ?? .sentences
+        let allowed: Bool
+        if proxy.autocorrectionType == .no || proxy.isSecureTextEntry == true {
+            allowed = false
+        } else {
+            switch proxy.keyboardType {
+            case .URL, .emailAddress, .webSearch, .numberPad, .decimalPad,
+                 .phonePad, .namePhonePad, .asciiCapableNumberPad:
+                allowed = false
+            default:
+                allowed = true
+            }
         }
+        cachedAutocorrectAllowed = allowed
+    }
+
+    private func isAutocorrectAllowedForField() -> Bool {
+        refreshFieldTraitsIfNeeded()
+        return cachedAutocorrectAllowed
     }
 
     private func nearestKey(to point: CGPoint, adaptive: Bool = false) -> KeyboardGlassKeyView? {
@@ -1032,9 +1058,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     existing.committed = true
                     existing.currentKey.setPressed(false)
                     commitTap(for: existing)
-                    // A second thumb may hit Space before the first touch ends.
-                    refreshSuggestions()
-                    refreshTopBar()
+                    // Defer suggestion/autocorrect refresh off the critical touchesBegan path
+                    // so rapid overlapping thumb taps never stall or drop!
+                    scheduleDeferredRefresh()
                 }
             }
 
@@ -1287,8 +1313,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             hideCallout()
         }
         if didMutate {
-            refreshSuggestions()
-            refreshTopBar()
+            scheduleDeferredRefresh()
         }
     }
 
@@ -1371,10 +1396,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             // A capital in the middle of a sentence is a name.
             let lead = before.dropLast(word.count).trimmingCharacters(in: .whitespaces)
             if word.first?.isUppercase == true, let last = lead.last, !".!?\n".contains(last) { return true }
+            if let cached = self.spellCheckCache[word] { return cached }
             let range = NSRange(location: 0, length: word.utf16.count)
-            return ["en_US", "en_GB"].contains { language in
-                spellChecker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
+            let valid = ["en_US", "en_GB"].contains { language in
+                self.spellChecker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
             }
+            if self.spellCheckCache.count >= 512 {
+                self.spellCheckCache.removeAll(keepingCapacity: true)
+            }
+            self.spellCheckCache[word] = valid
+            return valid
         }
     }
 
@@ -1549,9 +1580,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             resetEditingState()
             return
         }
-        // Update local shadow immediately so next keystroke's dynamic hitboxes stay accurate
-        // even if the host app (e.g. Spotlight) lags updating documentContextBeforeInput!
+        // Fast path for single-character typing: avoid a second synchronous 5-XPC
+        // `readEditSnapshot()` round-trip right after `insertText`.
         let nextBefore = (pre.before ?? "") + text
+        if pre.before != nil, text.count == 1, text != "\n" {
+            syncShadowBefore(nextBefore, document: original.document)
+            historyTracker.recordInsert(text)
+            historyContext = EditContext(
+                document: original.document,
+                before: nextBefore.hashValue,
+                after: pre.after?.hashValue
+            )
+            return
+        }
         let post = readEditSnapshot(updateShadow: false)
         guard let context = post.context, original.document == context.document else {
             resetEditingState()
@@ -1850,10 +1891,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         refreshTopBar()
     }
 
-    private func updateAutoCapitalization() {
+    private func scheduleDeferredRefresh() {
+        guard !pendingRefreshScheduled else { return }
+        pendingRefreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pendingRefreshScheduled = false
+            self.refreshSuggestions()
+            self.refreshTopBar()
+        }
+    }
+
+    private func updateAutoCapitalization(usingBefore suppliedBefore: String? = nil) {
         guard currentPage == .letters, shiftState != .capsLocked, !isShiftManual else { return }
-        let type = textDocumentProxy.autocapitalizationType ?? .sentences
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        refreshFieldTraitsIfNeeded()
+        let type = cachedAutocapType
+        let before = suppliedBefore ?? textDocumentProxy.documentContextBeforeInput ?? ""
         let capitalize: Bool
         switch type {
         case .none: capitalize = false
@@ -1870,8 +1923,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         pendingAutocorrect = nil
         let docID = textDocumentProxy.documentIdentifier
         let snap = readEditSnapshot(updateShadow: false)
-        if shadowDocumentID != docID || !textDocumentProxy.hasText || snap.before?.isEmpty == false {
+        if shadowDocumentID != docID || snap.before?.isEmpty == false || !textDocumentProxy.hasText {
             syncShadowBefore(snap.before, document: docID)
+        }
+        if !isShiftManual && currentPage == .letters && shiftState != .capsLocked {
+            updateAutoCapitalization(usingBefore: snap.before ?? "")
         }
         let context = snap.context
         if let swipedWord, let context, context == suggestionContext,
