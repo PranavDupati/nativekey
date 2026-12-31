@@ -27,7 +27,7 @@ struct ContentView: View {
 
             SetupPrivacyView()
                 .tabItem {
-                    Label("Privacy", systemImage: "hand.raised.shield")
+                    Label("Privacy", systemImage: "lock.shield")
                 }
         }
     }

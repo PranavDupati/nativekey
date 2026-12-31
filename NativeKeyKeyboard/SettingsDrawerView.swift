@@ -1,9 +1,16 @@
 import UIKit
 
+enum ShortcutPlacement: Int {
+    case off = 0
+    case left = 1
+    case right = 2
+}
+
 @MainActor
 protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidChangeAutocorrectIntensity(_ intensity: AutocorrectIntensity)
     func settingsDrawerDidChangeTopBarMode(_ mode: TopBarDisplayMode)
+    func settingsDrawerDidSetShortcutPlacement(_ action: TopBarAction, placement: ShortcutPlacement)
     func settingsDrawerDidToggleAutoCapitalize(_ enabled: Bool)
     func settingsDrawerDidToggleDoubleSpacePeriod(_ enabled: Bool)
     func settingsDrawerDidToggleKeyPopups(_ enabled: Bool)
@@ -38,6 +45,8 @@ final class SettingsDrawerView: UIView {
     private let topBarModeLabel = UILabel()
     private let topBarModeControl = UISegmentedControl(items: ["Predictions", "Shortcuts", "Hybrid"])
     private var topBarModeCard: UIView?
+    private let shortcutsHintLabel = UILabel()
+    private var shortcutControls: [(action: TopBarAction, control: UISegmentedControl)] = []
 
     private var rowTitleLabels: [UILabel] = []
     private var rowCards: [UIView] = []
@@ -131,6 +140,10 @@ final class SettingsDrawerView: UIView {
             guard let self else { return }
             self.delegate?.settingsDrawerDidToggleCommaAndPeriod(self.commaPeriodSwitch.isOn)
         })
+        rowsStack.addArrangedSubview(makeShortcutsSectionHeader())
+        for action in TopBarAction.allCases {
+            rowsStack.addArrangedSubview(makeShortcutRow(for: action))
+        }
 
         NSLayoutConstraint.activate([
             headerBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
@@ -209,6 +222,69 @@ final class SettingsDrawerView: UIView {
         return card
     }
 
+    private func makeShortcutsSectionHeader() -> UIView {
+        let holder = UIView()
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        shortcutsHintLabel.text = "Top Bar Shortcuts (hold top bar anytime for Settings)"
+        shortcutsHintLabel.font = .systemFont(ofSize: 11, weight: .semibold)
+        shortcutsHintLabel.numberOfLines = 0
+        shortcutsHintLabel.translatesAutoresizingMaskIntoConstraints = false
+        holder.addSubview(shortcutsHintLabel)
+        NSLayoutConstraint.activate([
+            shortcutsHintLabel.topAnchor.constraint(equalTo: holder.topAnchor, constant: 6),
+            shortcutsHintLabel.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 4),
+            shortcutsHintLabel.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -4),
+            shortcutsHintLabel.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -1)
+        ])
+        return holder
+    }
+
+    private func makeShortcutRow(for action: TopBarAction) -> UIView {
+        let card = UIView()
+        card.layer.cornerRadius = 10
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        let icon = UIImageView(image: UIImage(systemName: action.systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)))
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(icon)
+
+        let label = UILabel()
+        label.text = action.title
+        label.font = .systemFont(ofSize: 12.5, weight: .medium)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(label)
+
+        let seg = UISegmentedControl(items: ["Off", "L", "R"])
+        seg.translatesAutoresizingMaskIntoConstraints = false
+        seg.addAction(UIAction { [weak self, weak seg] _ in
+            guard let self, let seg,
+                  let placement = ShortcutPlacement(rawValue: seg.selectedSegmentIndex) else { return }
+            self.delegate?.settingsDrawerDidSetShortcutPlacement(action, placement: placement)
+        }, for: .valueChanged)
+        card.addSubview(seg)
+
+        NSLayoutConstraint.activate([
+            card.heightAnchor.constraint(equalToConstant: 36),
+            icon.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+            icon.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            label.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: seg.leadingAnchor, constant: -8),
+            seg.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
+            seg.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            seg.widthAnchor.constraint(equalToConstant: 108),
+            seg.heightAnchor.constraint(equalToConstant: 24)
+        ])
+
+        rowTitleLabels.append(label)
+        rowCards.append(card)
+        shortcutControls.append((action: action, control: seg))
+        return card
+    }
+
     private func makeToggleRow(title: String, toggle: UISwitch, onChange: @escaping () -> Void) -> UIView {
         let card = UIView()
         card.layer.cornerRadius = 10
@@ -282,5 +358,23 @@ final class SettingsDrawerView: UIView {
         let cardColor = isDark ? UIColor.white.withAlphaComponent(0.12) : UIColor.white.withAlphaComponent(0.76)
         for card in rowCards { card.backgroundColor = cardColor }
         for label in rowTitleLabels { label.textColor = primary }
+
+        shortcutsHintLabel.textColor = secondary
+        for entry in shortcutControls {
+            entry.control.overrideUserInterfaceStyle = isDark ? .dark : .light
+            entry.control.selectedSegmentTintColor = isDark ? UIColor.white.withAlphaComponent(0.28) : .white
+            entry.control.setTitleTextAttributes(normalAttrs, for: .normal)
+            entry.control.setTitleTextAttributes(selectedAttrs, for: .selected)
+            if settings.leftPinnedActions.contains(entry.action) {
+                entry.control.selectedSegmentIndex = ShortcutPlacement.left.rawValue
+            } else if settings.rightPinnedActions.contains(entry.action) {
+                entry.control.selectedSegmentIndex = ShortcutPlacement.right.rawValue
+            } else {
+                entry.control.selectedSegmentIndex = ShortcutPlacement.off.rawValue
+            }
+            if let iconView = entry.control.superview?.subviews.first(where: { $0 is UIImageView }) as? UIImageView {
+                iconView.tintColor = entry.control.selectedSegmentIndex == 0 ? secondary : primary
+            }
+        }
     }
 }

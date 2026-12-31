@@ -326,6 +326,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func setupTopBar() {
         topBarView.translatesAutoresizingMaskIntoConstraints = false
         topBarView.delegate = self
+        let topBarHold = UILongPressGestureRecognizer(target: self, action: #selector(handleTopBarLongPress(_:)))
+        topBarHold.minimumPressDuration = 0.45
+        topBarView.addGestureRecognizer(topBarHold)
         topBarView.onToggleFloating = { [weak self] in
             guard let self, self.isRegularPad else { return }
             self.settings.iPadFloatingMode.toggle()
@@ -1450,11 +1453,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         currentSuggestions = suggestions
     }
 
-    /// On free Personal Team builds (no App Group), the in-keyboard Quick Settings drawer
-    /// is the only way to change live keyboard settings, so migrate older saved configs that
-    /// predate `.settings` (e.g. `rightPinnedActions == [.undo]`) to always expose the gear icon.
+    /// One-time migration on free Personal Team builds so older saved configs that predate
+    /// `.settings` expose the gear icon once, while still allowing users to unpin it later
+    /// (long-pressing the top bar always reopens Quick Settings).
     private func ensureSettingsActionAccessible(_ target: inout KeyboardSettings) {
         guard !SharedStore.shared.isUsingAppGroup else { return }
+        let migrationKey = "nativekey.migrated.settingsPin.v1"
+        guard !SharedStore.shared.userDefaults.bool(forKey: migrationKey) else { return }
+        SharedStore.shared.userDefaults.set(true, forKey: migrationKey)
         if target.leftPinnedActions.prefix(2).contains(.settings) ||
             target.rightPinnedActions.prefix(2).contains(.settings) {
             return
@@ -1469,6 +1475,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         SharedStore.shared.saveSettings(target)
     }
 
+    @objc private func handleTopBarLongPress(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began else { return }
+        if settings.enableHaptics {
+            impactGenerator.impactOccurred(intensity: 0.50)
+        }
+        toggleDrawer(.settings)
+    }
+
     private func refreshTopBar() {
         topBarView.update(
             mode: settings.topBarMode,
@@ -1481,7 +1495,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             showFloatToggle: isRegularPad,
             isFloating: isFloatingPadMode,
             bubbleActions: settings.bubbleTopBarActions,
-            showSettingsInPredictions: !SharedStore.shared.isUsingAppGroup || drawerMode == .settings,
+            showSettingsInPredictions: drawerMode == .settings,
             isDark: isDarkTheme,
             clipboardCount: clipboardStore.items.count,
             canUndo: historyTracker.canUndo,
@@ -1863,6 +1877,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settings.topBarMode = mode
         showingPredictions = false
         SharedStore.shared.saveSettings(settings)
+        refreshTopBar()
+    }
+
+    func settingsDrawerDidSetShortcutPlacement(_ action: TopBarAction, placement: ShortcutPlacement) {
+        settings.leftPinnedActions.removeAll { $0 == action }
+        settings.rightPinnedActions.removeAll { $0 == action }
+        switch placement {
+        case .off:
+            break
+        case .left:
+            settings.leftPinnedActions.append(action)
+        case .right:
+            settings.rightPinnedActions.append(action)
+        }
+        SharedStore.shared.saveSettings(settings)
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
         refreshTopBar()
     }
 

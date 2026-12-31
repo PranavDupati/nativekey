@@ -30,7 +30,7 @@ struct TopBarCustomizerView: View {
                     Text("Top Bar Style")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("Free Personal Team builds isolate this app from the keyboard extension, so these controls only update the Try tab preview. To change Top Bar Style & Bubbled Top Bar Actions on the live keyboard, tap the ⚙️ gear button inside nativekey.")
+                        Text("Free Personal Team builds isolate this app from the keyboard extension, so these controls only update the Try tab preview. To customize Top Bar Style, Bubbled Side Buttons & Shortcuts live on the keyboard, tap ⚙️ or long-press the top bar inside nativekey.")
                     }
                 }
 
