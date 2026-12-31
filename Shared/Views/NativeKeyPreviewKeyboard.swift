@@ -637,7 +637,7 @@ public struct NativeKeyPreviewKeyboard: View {
             if settings.doubleSpacePeriod, now.timeIntervalSince(lastSpaceTap) < 0.32, text.hasSuffix(" "), !text.hasSuffix(". ") {
                 text.removeLast()
                 text += ". "
-                historyTracker.recordInsert(".")
+                historyTracker.recordReplacement(of: " ", with: ". ")
                 if settings.autoCapitalize && currentPage == .letters { shiftState = .shifted }
                 lastSpaceTap = .distantPast
             } else {
@@ -679,15 +679,11 @@ public struct NativeKeyPreviewKeyboard: View {
     }
 
     private func applySuggestion(_ word: String) {
-        if !text.isEmpty && !text.hasSuffix(" ") && !text.hasSuffix("\n") {
-            let current = SuggestionEngine.extractCurrentWord(from: text)
-            if current.count <= text.count {
-                text.removeLast(current.count)
-            }
-        }
+        let current = SuggestionEngine.extractCurrentWord(from: text)
         let insertion = word + " "
+        text.removeLast(current.count)
         text += insertion
-        historyTracker.recordInsert(insertion)
+        historyTracker.recordReplacement(of: current, with: insertion)
     }
 
     private func performTopBarAction(_ action: TopBarAction) {
@@ -695,18 +691,14 @@ public struct NativeKeyPreviewKeyboard: View {
         case .clipboard:
             showEmojiDrawer = false
             showClipboardDrawer.toggle()
-        case .undo:
-            guard let op = historyTracker.popUndo() else { return }
-            switch op {
-            case .inserted(let s): text.removeLast(min(s.count, text.count))
-            case .deleted(let s): text += s
+        case .undo, .redo:
+            guard let edit = historyTracker.popEdit(undo: action == .undo) else { return }
+            guard edit.remove.isEmpty || text.hasSuffix(edit.remove) else {
+                historyTracker.reset()
+                return
             }
-        case .redo:
-            guard let op = historyTracker.popRedo() else { return }
-            switch op {
-            case .inserted(let s): text += s
-            case .deleted(let s): text.removeLast(min(s.count, text.count))
-            }
+            text.removeLast(edit.remove.count)
+            text += edit.insert
         case .paste:
             if let first = clipboardStore.items.first {
                 text += first.text
@@ -716,8 +708,8 @@ public struct NativeKeyPreviewKeyboard: View {
         case .copy:
             let snippet = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !snippet.isEmpty {
-                clipboardStore.add(snippet, sourceNote: "Copied")
-                showToast("Copied to clipboard history")
+                let saved = clipboardStore.add(snippet, sourceNote: "Copied")
+                showToast(saved ? "Copied to clipboard history" : "Clipboard history full")
             }
         case .selectAll:
             showToast("Jump-to-start active in live extension")

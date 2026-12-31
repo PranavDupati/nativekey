@@ -4,7 +4,7 @@ nativekey is 100% free, local-only, and transparent:
 
 - **No network requests**: nativekey makes zero HTTP, WebSocket, analytics, crash-reporting, or advertising calls.
 - **No data collection**: Keystrokes, suggestions, settings, and clipboard items never leave your device.
-- **No keystroke logging**: Word suggestions are computed on-device using Apple's built-in `UITextChecker` and a tiny bundled word list.
+- **Typing history** is temporary. Undo and Redo keep recent edits in memory during typing. Suggestions use the bundled word list on the device.
 - **Clipboard transparency**: Clipboard history is stored strictly in local device storage (`UserDefaults`). Automatic pasteboard capture is **disabled by default** to avoid unexpected iOS paste prompts.
 - **Full Access explained**: `RequestsOpenAccess` is declared strictly so users who *choose* to enable Full Access can read `UIPasteboard.general` inside the keyboard extension. Core typing works fully offline without Full Access.
-- **Full deletion**: Use *Privacy & Setup → Erase All Local nativekey Data* anytime to wipe all settings and saved clips.
+- **Clearing stored data**. *Privacy & Setup → Reset App Settings and Clear Clips* resets the app’s current store. The default build uses separate app and keyboard storage. To clear the keyboard’s separate history, unpin clips and clear unpinned items in the keyboard drawer. Sharing requires both targets to have access to the same App Group configured in `SharedStore`.

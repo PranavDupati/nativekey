@@ -26,7 +26,6 @@ final class AppViewModel: ObservableObject {
     init() {
         self.settings = SharedStore.shared.loadSettings()
         let store = ClipboardStore()
-        store.seedDemoItemsIfEmpty()
         self.clipboardStore = store
     }
 }

@@ -28,8 +28,8 @@ struct SetupPrivacyView: View {
                 }
 
                 Section("Honest iOS Platform Notes") {
-                    DisclosureGroup("Why no App Group sync on free signing?") {
-                        Text("Apple's free 7-day Personal Team signing doesn't include App Group entitlements by default. nativekey gracefully keeps its own persistent clipboard history & settings inside the keyboard sandbox, and automatically upgrades to shared App Group sync when signed with a paid Apple Developer account.")
+                    DisclosureGroup("Do the app and keyboard share data?") {
+                        Text("The app and keyboard have separate settings and clip histories by default. To share them, both targets need the same App Group entitlement and access to that container. Signing alone does not enable sharing.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -39,7 +39,7 @@ struct SetupPrivacyView: View {
                             .foregroundStyle(.secondary)
                     }
                     DisclosureGroup("How do Undo & Redo work?") {
-                        Text("Because Apple does not expose the host app's UndoManager to custom keyboards, nativekey tracks your typing bursts and deletions locally inside the current session so Undo and Redo work in every app.")
+                        Text("Undo and Redo use a temporary history of edits in the current field. Moving the cursor, switching fields or hiding the keyboard can clear this history.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -56,14 +56,15 @@ struct SetupPrivacyView: View {
                 }
 
                 Section {
-                    Button("Erase All Local nativekey Data", role: .destructive) {
+                    Text("This resets settings and removes clips in the app’s current storage. Clips stored separately by the keyboard remain there.")
+                    Button("Reset App Settings and Clear Clips", role: .destructive) {
                         SharedStore.shared.clearAllData()
                         viewModel.settings = .default
                         viewModel.clipboardStore.clearAll()
                         showClearedBanner = true
                     }
                     if showClearedBanner {
-                        Text("All local settings and clipboard items erased.")
+                        Text("App settings reset and clips cleared from this storage.")
                             .font(.caption)
                             .foregroundStyle(.green)
                     }

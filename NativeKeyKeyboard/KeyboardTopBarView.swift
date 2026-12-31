@@ -96,7 +96,9 @@ final class KeyboardTopBarView: UIView {
             if button.currentTitle != word {
                 button.setTitle(word, for: .normal)
             }
-            button.isHidden = word.isEmpty
+            // Keep equal-width slots in the stack even when only one word matches.
+            button.isEnabled = !word.isEmpty
+            button.isAccessibilityElement = !word.isEmpty
 
             let isHighlightedWord = (highlightedSuggestionIndex == idx)
             if isHighlightedWord {
@@ -169,17 +171,27 @@ final class KeyboardTopBarView: UIView {
             let row = UIStackView()
             row.axis = .horizontal
             row.alignment = .center
-            row.distribution = .fillEqually
+            row.distribution = .fill
             row.spacing = 4
+            // Only buttons share widths. Divider views have a fixed 9-point width.
+            var firstButton: UIButton?
+            func addButton(_ button: UIButton) {
+                row.addArrangedSubview(button)
+                if let firstButton {
+                    button.widthAnchor.constraint(equalTo: firstButton.widthAnchor).isActive = true
+                } else {
+                    firstButton = button
+                }
+            }
             for (idx, action) in actionsToShow.enumerated() {
                 if idx > 0 {
                     row.addArrangedSubview(makeDivider())
                 }
-                row.addArrangedSubview(makeActionButton(for: action, compact: false))
+                addButton(makeActionButton(for: action, compact: false))
             }
             if sig.showFloatToggle {
                 row.addArrangedSubview(makeDivider())
-                row.addArrangedSubview(makeFloatToggleButton(isFloating: sig.isFloating))
+                addButton(makeFloatToggleButton(isFloating: sig.isFloating))
             }
             stackView.addArrangedSubview(row)
 

@@ -12,7 +12,8 @@ import Foundation
 ///   Damerau-Levenshtein re-ranking) so lookups run in <0.3 ms with tiny RAM usage
 /// - Combines exact typo/contraction fixes, log-frequency ranking, case preservation,
 ///   and session-scoped Backspace revert tracking
-public final class AutocorrectEngine: @unchecked Sendable {
+@MainActor
+public final class AutocorrectEngine {
     public static let shared = AutocorrectEngine()
 
     private let wordFrequencies: [String: UInt64]
@@ -64,6 +65,8 @@ public final class AutocorrectEngine: @unchecked Sendable {
             let chars = Array(w)
             guard chars.count >= 2 && chars.count <= 16 else { continue }
             for pos in 0..<chars.count {
+                // Removing either letter of a repeated pair produces the same key.
+                if pos > 0 && chars[pos] == chars[pos - 1] { continue }
                 var deleted = chars
                 deleted.remove(at: pos)
                 let key = String(deleted)
@@ -97,9 +100,20 @@ public final class AutocorrectEngine: @unchecked Sendable {
         ignoredWordsInSession.removeAll()
     }
 
-    /// Returns a frequency-ranked, QWERTY-weighted correction if `rawWord` appears misspelled.
+    /// Inspect the complete token before stripping punctuation. Otherwise an email
+    /// or URL ending in a typo looks like an ordinary word to the spelling engine.
+    public static func candidate(in context: String) -> String? {
+        guard let last = context.last, last.isLetter else { return nil }
+        let token = context.reversed().prefix { !$0.isWhitespace }
+        guard !token.contains(where: { "@#./_:\\".contains($0) || $0.isNumber }) else { return nil }
+        let word = SuggestionEngine.extractCurrentWord(from: context)
+        return word.isEmpty ? nil : word
+    }
+
+    /// Returns a suggested replacement word if `rawWord` should be autocorrected, or `nil` if it looks valid.
     public func correction(for rawWord: String) -> String? {
-        guard !rawWord.isEmpty else { return nil }
+        // Index entries have at most 16 letters. Bound deletion work for long pasted tokens.
+        guard !rawWord.isEmpty, rawWord.utf8.count <= 17 else { return nil }
         let lower = rawWord.lowercased()
 
         if ignoredWordsInSession.contains(lower) {
@@ -110,8 +124,8 @@ public final class AutocorrectEngine: @unchecked Sendable {
         if rawWord.contains(where: { $0.isNumber || $0 == "." || $0 == "/" || $0 == "@" || $0 == "_" }) {
             return nil
         }
-
-        // Skip ALL-CAPS acronyms unless it's a known typo like "TEH".
+        // These spellings have common literal meanings, including the acronym ID.
+        if ["id", "ill", "lets"].contains(lower) { return nil }
         if rawWord.count >= 2 && rawWord == rawWord.uppercased() && rawWord.allSatisfy({ $0.isLetter }) {
             if let mapped = Self.commonFixes[lower] {
                 return mapped.uppercased()
@@ -119,7 +133,11 @@ public final class AutocorrectEngine: @unchecked Sendable {
             return nil
         }
 
-        // 1. Exact high-confidence typo & contraction fixes (`i` -> `I`, `im` -> `I'm`, `dont` -> `don't`).
+        // Leave mixed-case names and non-English words intact.
+        guard rawWord.dropFirst().allSatisfy({ !$0.isUppercase }),
+              rawWord.allSatisfy({ $0.isASCII && ($0.isLetter || $0 == "'") }) else { return nil }
+
+        // 1. Exact high-confidence typo & contraction fixes (including `i` → `I`, `im` → `I'm`, `dont` → `don't`).
         if let mapped = Self.commonFixes[lower] {
             let preserved = applyCase(of: rawWord, to: mapped)
             return preserved == rawWord ? nil : preserved
@@ -172,7 +190,7 @@ public final class AutocorrectEngine: @unchecked Sendable {
             }
         }
 
-        for idx in candidateIndices {
+        for idx in candidateIndices.sorted() {
             let cand = indexedWords[Int(idx)]
             let freq = wordFrequencies[cand] ?? 1
             let cost = Self.damerauLevenshteinWeighted(chars, Array(cand))

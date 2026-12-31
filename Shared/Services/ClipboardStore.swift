@@ -30,6 +30,13 @@ public final class ClipboardStore: ObservableObject {
         let cleaned = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return false }
 
+        // A full set of pins leaves no room for an unpinned clip, even a duplicate.
+        let limit = max(5, maxItemsProvider())
+        if items.lazy.filter(\.isPinned).count >= limit,
+           !items.contains(where: { $0.isPinned && $0.text == rawText }) {
+            return false
+        }
+
         // Deduplicate by moving existing item to top while preserving pin state.
         if let existingIndex = items.firstIndex(where: { $0.text == rawText }) {
             let existing = items.remove(at: existingIndex)
@@ -46,7 +53,7 @@ public final class ClipboardStore: ObservableObject {
             items.insert(newItem, at: 0)
         }
 
-        trimToLimit()
+        trimToLimit(limit)
         sortItems()
         persist()
         return true
@@ -86,8 +93,7 @@ public final class ClipboardStore: ObservableObject {
         persist()
     }
 
-    private func trimToLimit() {
-        let limit = max(5, maxItemsProvider())
+    private func trimToLimit(_ limit: Int) {
         let pinned = items.filter(\.isPinned)
         var unpinned = items.filter { !$0.isPinned }
         let allowedUnpinned = max(0, limit - pinned.count)

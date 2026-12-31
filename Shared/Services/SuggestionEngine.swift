@@ -29,9 +29,18 @@ public final class SuggestionEngine {
         "nativekey", "Apple", "iPhone", "iPad", "Swift", "Xcode", "GitHub", "clipboard"
     ]
 
+    private static let terms: [(word: String, lower: String)] = {
+        var seen = Set<String>()
+        return (extraTerms + SwipeTypingEngine.lexiconWords).compactMap { word in
+            let lower = word.lowercased()
+            return seen.insert(lower).inserted ? (word, lower) : nil
+        }
+    }()
+
     public init() {}
 
     public func suggestions(for contextBeforeCursor: String?, maxCount: Int = 3) -> [String] {
+        guard maxCount > 0 else { return [] }
         guard let context = contextBeforeCursor, !context.isEmpty else {
             return Array(Self.starterWords.prefix(maxCount))
         }
@@ -58,10 +67,9 @@ public final class SuggestionEngine {
         var results: [String] = []
 
         // First check exact match / high-frequency prefix matches from our curated lexicon.
-        for raw in Self.extraTerms + SwipeTypingEngine.lexiconWords {
-            let candLower = raw.lowercased()
+        for (raw, candLower) in Self.terms {
             if candLower.hasPrefix(lower) {
-                let formatted = (isCap && raw == candLower) ? raw.capitalized : raw
+                let formatted = (isCap && raw == candLower) ? raw.prefix(1).uppercased() + raw.dropFirst() : raw
                 if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
                     results.append(formatted)
                 }
@@ -73,12 +81,9 @@ public final class SuggestionEngine {
             return Array(Self.starterWords.prefix(maxCount))
         }
 
-        while results.count < maxCount {
-            let fallback = Self.starterWords[results.count % Self.starterWords.count]
+        for fallback in Self.starterWords where results.count < maxCount {
             if !results.contains(where: { $0.caseInsensitiveCompare(fallback) == .orderedSame }) {
                 results.append(fallback)
-            } else {
-                break
             }
         }
 
@@ -86,15 +91,13 @@ public final class SuggestionEngine {
     }
 
     public static func extractCurrentWord(from context: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "'’"))
-        var chars: [Character] = []
-        for scalar in context.unicodeScalars.reversed() {
-            if allowed.contains(scalar) {
-                chars.append(Character(scalar))
-            } else {
-                break
-            }
+        var start = context.endIndex
+        while start > context.startIndex {
+            let previous = context.index(before: start)
+            let ch = context[previous]
+            guard ch.isLetter || ch.isNumber || ch == "'" || ch == "’" else { break }
+            start = previous
         }
-        return String(chars.reversed())
+        return String(context[start...])
     }
 }

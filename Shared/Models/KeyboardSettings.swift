@@ -28,5 +28,26 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
+    // Keep existing preferences when an upgrade introduces new settings.
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        topBarMode = try values.decodeIfPresent(TopBarDisplayMode.self, forKey: .topBarMode) ?? topBarMode
+        leftPinnedActions = try values.decodeIfPresent([TopBarAction].self, forKey: .leftPinnedActions) ?? leftPinnedActions
+        rightPinnedActions = try values.decodeIfPresent([TopBarAction].self, forKey: .rightPinnedActions) ?? rightPinnedActions
+        appearance = try values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance) ?? appearance
+        showCommaAndPeriod = try values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod) ?? showCommaAndPeriod
+        iPadFloatingMode = try values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode) ?? iPadFloatingMode
+        enableHaptics = try values.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? enableHaptics
+        enableKeyPopups = try values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups) ?? enableKeyPopups
+        autoCapitalize = try values.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? autoCapitalize
+        enableAutocorrect = try values.decodeIfPresent(Bool.self, forKey: .enableAutocorrect) ?? enableAutocorrect
+        doubleSpacePeriod = try values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod) ?? doubleSpacePeriod
+        autoCaptureClipboard = try values.decodeIfPresent(Bool.self, forKey: .autoCaptureClipboard) ?? autoCaptureClipboard
+        useNativeGlassEffect = try values.decodeIfPresent(Bool.self, forKey: .useNativeGlassEffect) ?? useNativeGlassEffect
+        maxClipboardItems = try values.decodeIfPresent(Int.self, forKey: .maxClipboardItems) ?? maxClipboardItems
+        sheetCornerRadius = try values.decodeIfPresent(Double.self, forKey: .sheetCornerRadius) ?? sheetCornerRadius
+    }
+
     public static let `default` = KeyboardSettings()
 }

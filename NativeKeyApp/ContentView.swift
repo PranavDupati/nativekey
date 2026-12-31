@@ -15,7 +15,7 @@ struct ContentView: View {
                     Label("Top Bar", systemImage: "slider.horizontal.3")
                 }
 
-            ClipboardHistoryView()
+            ClipboardHistoryView(clipboardStore: viewModel.clipboardStore)
                 .tabItem {
                     Label("Clipboard", systemImage: "doc.on.clipboard")
                 }

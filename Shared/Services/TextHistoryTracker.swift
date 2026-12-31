@@ -7,6 +7,7 @@ public final class TextHistoryTracker {
     public enum Operation: Equatable, Sendable {
         case inserted(String)
         case deleted(String)
+        case replaced(old: String, new: String)
     }
 
     private var undoStack: [Operation] = []
@@ -52,6 +53,23 @@ public final class TextHistoryTracker {
             undoStack.append(.deleted(deletedText))
         }
         trim()
+    }
+
+    public func recordReplacement(of old: String, with new: String) {
+        guard old != new else { return }
+        redoStack.removeAll()
+        undoStack.append(.replaced(old: old, new: new))
+        trim()
+    }
+
+    /// Convert either direction of a history operation into one suffix replacement.
+    public func popEdit(undo: Bool) -> (remove: String, insert: String)? {
+        guard let operation = undo ? popUndo() : popRedo() else { return nil }
+        switch operation {
+        case .inserted(let text): return undo ? (text, "") : ("", text)
+        case .deleted(let text): return undo ? ("", text) : (text, "")
+        case .replaced(let old, let new): return undo ? (new, old) : (old, new)
+        }
     }
 
     public func popUndo() -> Operation? {

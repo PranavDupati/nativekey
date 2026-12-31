@@ -1,5 +1,4 @@
 import Foundation
-import CoreGraphics
 
 /// Fast, 100% offline swipe-typing (gesture typing) decoder.
 /// Matches a touch path sampled across key centers against a curated on-device
@@ -9,7 +8,6 @@ public final class SwipeTypingEngine: Sendable {
 
     private struct Entry: Sendable {
         let word: String
-        let lower: String
         let chars: [Character]
         let first: Character
         let last: Character
@@ -17,27 +15,26 @@ public final class SwipeTypingEngine: Sendable {
     }
 
     private let entriesByFirst: [Character: [Entry]]
-    private let allEntries: [Entry]
 
     private init() {
         var list: [Entry] = []
         var seen = Set<String>()
         for (rank, raw) in Self.lexiconWords.enumerated() {
             let lower = raw.lowercased()
-            guard lower.count >= 2, !seen.contains(lower) else { continue }
+            // Apostrophes are available only as alternates on the letters page.
+            let letters = lower.filter { $0 != "'" && $0 != "’" }
+            guard letters.count >= 2, !seen.contains(lower) else { continue }
             seen.insert(lower)
             // Earlier words in the frequency list get a slight natural preference.
             let boost = max(0.0, 1.0 - (Double(rank) / Double(Self.lexiconWords.count))) * 0.42
             list.append(Entry(
                 word: raw,
-                lower: lower,
-                chars: Array(lower),
-                first: lower.first!,
-                last: lower.last!,
+                chars: Array(letters),
+                first: letters.first!,
+                last: letters.last!,
                 frequencyBoost: boost
             ))
         }
-        self.allEntries = list
         var grouped: [Character: [Entry]] = [:]
         for e in list {
             grouped[e.first, default: []].append(e)
@@ -56,7 +53,7 @@ public final class SwipeTypingEngine: Sendable {
         keyWidth: CGFloat,
         maxResults: Int = 3
     ) -> [String] {
-        guard path.count >= 3, !keyCenters.isEmpty, keyWidth > 8 else { return [] }
+        guard maxResults > 0, path.count >= 3, !keyCenters.isEmpty, keyWidth > 8 else { return [] }
 
         // Resample touch path uniformly so speed variations don't skew scoring.
         let sampled = resample(path: path, targetCount: 24)
@@ -66,12 +63,11 @@ public final class SwipeTypingEngine: Sendable {
         let endCandidates = Set(nearestKeys(to: endPoint, in: keyCenters, count: 4, maxDist: keyWidth * 1.65))
         guard !startCandidates.isEmpty, !endCandidates.isEmpty else { return [] }
 
-        let startKeySet = Set(startCandidates)
         let pathLength = polylineLength(sampled)
 
         // Collect plausible entries starting near the first touched key.
         var candidatePool: [Entry] = []
-        for ch in startKeySet {
+        for ch in startCandidates {
             if let bucket = entriesByFirst[ch] {
                 for entry in bucket where endCandidates.contains(entry.last) {
                     candidatePool.append(entry)
@@ -102,7 +98,7 @@ public final class SwipeTypingEngine: Sendable {
                     break
                 }
             }
-            guard valid, !wordPoints.isEmpty else { continue }
+            guard valid, wordPoints.count >= 2 else { continue }
 
             let idealPath = resample(path: wordPoints, targetCount: sampled.count)
             var sumDist = 0.0
