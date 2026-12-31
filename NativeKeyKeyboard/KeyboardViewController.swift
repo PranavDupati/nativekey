@@ -251,12 +251,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let rimPath = UIBezierPath(roundedRect: sheetContainer.bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cornerRadius)
             sheetRimLayer.path = rimPath.cgPath
             sheetRimLayer.frame = sheetContainer.bounds
-            let maxOffset = max(0, (view.bounds.width - 332) / 2 - 12)
-            let clamped = max(-maxOffset, min(maxOffset, floatingOffsetX))
-            if clamped != floatingOffsetX || floatingCenterXConstraint?.constant != clamped {
-                floatingOffsetX = clamped
-                floatingCenterXConstraint?.constant = clamped
-            }
         } else {
             sheetRimLayer.path = nil
         }
