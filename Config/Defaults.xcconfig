@@ -1,4 +1,5 @@
 // Shared defaults for contributors.
 // Copy Local.xcconfig.example to Local.xcconfig to set your Apple Development Team ID locally.
 // The `#include?` directive silently skips the file if it doesn't exist yet.
+PRODUCT_BUNDLE_PREFIX = com.example
 #include? "../Local.xcconfig"
