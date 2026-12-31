@@ -188,7 +188,7 @@ public struct NativeKeyPreviewKeyboard: View {
                     } else {
                         topBarDivider
                     }
-                    actionButton(.predictions, width: settings.bubbleTopBarActions ? 36 : 32)
+                    actionButton(.predictions, width: settings.bubbleTopBarActions ? 34 : 32)
                         .accessibilityLabel("Return to shortcuts")
                 }
 
@@ -205,7 +205,7 @@ public struct NativeKeyPreviewKeyboard: View {
                             topBarDivider
                         }
                     }
-                    actionButton(action, width: settings.bubbleTopBarActions ? 36 : nil)
+                    actionButton(action, width: settings.bubbleTopBarActions ? 34 : nil)
                         .frame(maxWidth: settings.bubbleTopBarActions ? nil : .infinity)
                 }
 
@@ -217,7 +217,7 @@ public struct NativeKeyPreviewKeyboard: View {
                 if !leftList.isEmpty {
                     HStack(spacing: bubbled ? 6 : 2) {
                         ForEach(leftList) { action in
-                            actionButton(action, width: bubbled ? 36 : 32)
+                            actionButton(action, width: bubbled ? 34 : 32)
                         }
                     }
                     if bubbled {
@@ -237,13 +237,13 @@ public struct NativeKeyPreviewKeyboard: View {
                     }
                     HStack(spacing: bubbled ? 6 : 2) {
                         ForEach(rightList) { action in
-                            actionButton(action, width: bubbled ? 36 : 32)
+                            actionButton(action, width: bubbled ? 34 : 32)
                         }
                     }
                 }
             }
         }
-        .padding(.horizontal, settings.bubbleTopBarActions ? 10 : 18)
+        .padding(.horizontal, settings.bubbleTopBarActions ? 8 : 18)
     }
 
     private func predictionSlots(_ words: [String]) -> some View {
@@ -272,11 +272,20 @@ public struct NativeKeyPreviewKeyboard: View {
         let isDisabled = (action == .undo && !historyTracker.canUndo) || (action == .redo && !historyTracker.canRedo)
         let bubbled = settings.bubbleTopBarActions
 
+        let iconSize: CGFloat = {
+            guard bubbled else { return 15 }
+            switch action {
+            case .clipboard, .copy: return 11.5
+            case .paste: return 12.0
+            default: return 13.0
+            }
+        }()
+
         return Button {
             performTopBarAction(action)
         } label: {
             Image(systemName: bubbled ? action.filledSystemImage : action.systemImage)
-                .font(.system(size: bubbled ? 15.5 : 15, weight: bubbled ? .semibold : .medium))
+                .font(.system(size: iconSize, weight: bubbled ? .semibold : .medium))
                 .foregroundStyle(
                     isActive
                         ? (isDark ? Color.white : Color.accentColor)
@@ -284,7 +293,7 @@ public struct NativeKeyPreviewKeyboard: View {
                             ? (isDark ? Color.white.opacity(isDisabled ? 0.36 : 1.0) : Color(white: 0.12).opacity(isDisabled ? 0.36 : 0.92))
                             : (isDark ? Color.white.opacity(isDisabled ? 0.30 : 0.80) : Color.black.opacity(isDisabled ? 0.28 : 0.76)))
                 )
-                .frame(width: width, height: bubbled ? 36 : 32)
+                .frame(width: width, height: bubbled ? 34 : 32)
                 .padding(.horizontal, width == nil ? 6 : 0)
                 .background {
                     if bubbled {

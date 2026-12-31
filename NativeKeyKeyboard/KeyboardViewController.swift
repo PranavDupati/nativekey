@@ -376,7 +376,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         topBarContainer.translatesAutoresizingMaskIntoConstraints = false
         sheetContainer.addSubview(topBarContainer)
         NSLayoutConstraint.activate([
-            topBarContainer.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 2),
+            topBarContainer.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 4),
             topBarContainer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             topBarContainer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
             topBarContainer.heightAnchor.constraint(equalToConstant: 40)

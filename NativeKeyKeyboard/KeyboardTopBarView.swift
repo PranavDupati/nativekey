@@ -178,7 +178,7 @@ final class KeyboardTopBarView: UIView {
                     // Borderless soft frosted circle with crisp solid white SF Symbol, matching
                     // Function Keyboard (by Jake Mor) — same matte translucency as our keycaps.
                     config.cornerStyle = .capsule
-                    config.background.cornerRadius = 18
+                    config.background.cornerRadius = 17
                     config.background.strokeWidth = 0
                     config.background.strokeColor = .clear
                     if isHighlighted {
@@ -220,7 +220,7 @@ final class KeyboardTopBarView: UIView {
         predictionButtons.removeAll()
         actionButtons.removeAll()
 
-        let edgeInset: CGFloat = sig.bubbleActions ? 10 : 18
+        let edgeInset: CGFloat = sig.bubbleActions ? 8 : 18
         stackLeadingConstraint?.constant = edgeInset
         stackTrailingConstraint?.constant = -edgeInset
 
@@ -361,34 +361,50 @@ final class KeyboardTopBarView: UIView {
         return container
     }
 
+    private func bubbleSymbolConfiguration(for action: TopBarAction) -> UIImage.SymbolConfiguration {
+        // Tall multi-sheet glyphs (clipboard/copy) render taller per point size than symmetric icons,
+        // so scale them down slightly to keep generous, balanced breathing room inside the 36pt circle.
+        let pointSize: CGFloat
+        switch action {
+        case .clipboard, .copy:
+            pointSize = 11.5
+        case .paste:
+            pointSize = 12.0
+        default:
+            pointSize = 13.0
+        }
+        return UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold, scale: .medium)
+    }
+
     private func makeActionButton(for action: TopBarAction, compact: Bool, bubbled: Bool) -> UIButton {
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
         let iconName = bubbled ? action.filledSystemImage : action.systemImage
-        let iconConfig = UIImage.SymbolConfiguration(
-            pointSize: bubbled ? 15.5 : 15,
-            weight: bubbled ? .semibold : .medium
-        )
+        let iconConfig = bubbled
+            ? bubbleSymbolConfiguration(for: action)
+            : UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
         config.image = UIImage(systemName: iconName, withConfiguration: iconConfig)
         config.contentInsets = bubbled
-            ? NSDirectionalEdgeInsets(top: 7, leading: 7, bottom: 7, trailing: 7)
+            ? .zero
             : NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
         config.baseForegroundColor = bubbled
             ? (isDarkTheme ? .white : UIColor(white: 0.12, alpha: 0.92))
             : (isDarkTheme ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76))
         if bubbled {
             config.cornerStyle = .capsule
-            config.background.cornerRadius = 18
+            config.background.cornerRadius = 17
             config.background.strokeWidth = 0
             config.background.strokeColor = .clear
             config.background.backgroundColor = isDarkTheme
                 ? UIColor.white.withAlphaComponent(0.24)
                 : UIColor.white.withAlphaComponent(0.92)
-            button.widthAnchor.constraint(equalToConstant: 36).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
         } else {
             button.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
+        button.contentHorizontalAlignment = .center
+        button.contentVerticalAlignment = .center
         button.configuration = config
         button.accessibilityLabel = action.title
         button.addAction(UIAction { [weak self] _ in
@@ -403,26 +419,31 @@ final class KeyboardTopBarView: UIView {
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
         let icon = isFloating ? "rectangle.expand.vertical" : "pip.enter"
-        config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: bubbled ? 15.5 : 14.5, weight: bubbled ? .semibold : .medium))
+        let iconConfig = bubbled
+            ? UIImage.SymbolConfiguration(pointSize: 13.0, weight: .semibold, scale: .medium)
+            : UIImage.SymbolConfiguration(pointSize: 14.5, weight: .medium)
+        config.image = UIImage(systemName: icon, withConfiguration: iconConfig)
         config.contentInsets = bubbled
-            ? NSDirectionalEdgeInsets(top: 7, leading: 7, bottom: 7, trailing: 7)
+            ? .zero
             : NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
         config.baseForegroundColor = bubbled
             ? (isDarkTheme ? .white : UIColor(white: 0.12, alpha: 0.92))
             : (isDarkTheme ? UIColor.white.withAlphaComponent(0.78) : UIColor.black.withAlphaComponent(0.74))
         if bubbled {
             config.cornerStyle = .capsule
-            config.background.cornerRadius = 18
+            config.background.cornerRadius = 17
             config.background.strokeWidth = 0
             config.background.strokeColor = .clear
             config.background.backgroundColor = isDarkTheme
                 ? UIColor.white.withAlphaComponent(0.24)
                 : UIColor.white.withAlphaComponent(0.92)
-            button.widthAnchor.constraint(equalToConstant: 36).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 36).isActive = true
+            button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
         } else {
             button.heightAnchor.constraint(equalToConstant: 34).isActive = true
         }
+        button.contentHorizontalAlignment = .center
+        button.contentVerticalAlignment = .center
         button.configuration = config
         button.accessibilityLabel = isFloating ? "Dock Full Width" : "Compact Floating Keyboard"
         button.addAction(UIAction { [weak self] _ in
