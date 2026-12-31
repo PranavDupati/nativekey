@@ -13,6 +13,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
     case cursorRight
     case emoji
     case predictions
+    case settings
     case dismiss
 
     public var id: String { rawValue }
@@ -29,6 +30,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .cursorRight: return "Cursor Right"
         case .emoji: return "Emoji"
         case .predictions: return "Suggestions"
+        case .settings: return "Settings"
         case .dismiss: return "Hide Keyboard"
         }
     }
@@ -45,6 +47,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .cursorRight: return "Right"
         case .emoji: return "Emoji"
         case .predictions: return "Words"
+        case .settings: return "Tune"
         case .dismiss: return "Hide"
         }
     }
@@ -61,6 +64,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .cursorRight: return "chevron.right"
         case .emoji: return "face.smiling"
         case .predictions: return "text.word.spacing"
+        case .settings: return "gearshape"
         case .dismiss: return "keyboard.chevron.compact.down"
         }
     }
@@ -77,6 +81,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .cursorRight: return "Move cursor one character right"
         case .emoji: return "Toggle the built-in emoji drawer"
         case .predictions: return "Switch between shortcuts and predictions"
+        case .settings: return "Open quick autocorrect & typing settings drawer"
         case .dismiss: return "Dismiss the keyboard sheet"
         }
     }

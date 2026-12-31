@@ -44,11 +44,12 @@ final class KeyboardKeysSurface: UIView {
 /// - Built-in offline Swipe Typing with glowing trail ribbon
 /// - Pull-down Key Flicks on BOTH iPhone & iPad for fast numbers/symbols
 /// - Crisp key preview callout popup for ALL keys
-final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegate, ClipboardDrawerDelegate, EmojiDrawerDelegate {
+final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegate, ClipboardDrawerDelegate, EmojiDrawerDelegate, SettingsDrawerDelegate {
     private enum DrawerMode {
         case none
         case clipboard
         case emoji
+        case settings
     }
 
     private enum TouchMode {
@@ -122,6 +123,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let keysSurface = KeyboardKeysSurface()
     private let clipboardDrawer = ClipboardDrawerView()
     private let emojiDrawer = EmojiDrawerView()
+    private let settingsDrawer = SettingsDrawerView()
     private let swipeTrailLayer = CAShapeLayer()
 
     private var heightConstraint: NSLayoutConstraint?
@@ -383,6 +385,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         emojiDrawer.isHidden = true
         sheetContainer.addSubview(emojiDrawer)
 
+        settingsDrawer.translatesAutoresizingMaskIntoConstraints = false
+        settingsDrawer.delegate = self
+        settingsDrawer.isHidden = true
+        sheetContainer.addSubview(settingsDrawer)
+
         NSLayoutConstraint.activate([
             clipboardDrawer.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
             clipboardDrawer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
@@ -392,7 +399,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             emojiDrawer.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
             emojiDrawer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             emojiDrawer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
-            emojiDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor)
+            emojiDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor),
+
+            settingsDrawer.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            settingsDrawer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
+            settingsDrawer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
+            settingsDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor)
         ])
     }
 
@@ -536,6 +548,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 hasFullAccess: hasFullAccess,
                 statusMessage: clipboardStatusMessage
             )
+        } else if drawerMode == .settings {
+            settingsDrawer.update(settings: settings, isDark: dark)
         }
     }
 
@@ -1335,7 +1349,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             canUndo: historyTracker.canUndo,
             canRedo: historyTracker.canRedo,
             isClipboardActive: drawerMode == .clipboard,
-            isEmojiActive: drawerMode == .emoji
+            isEmojiActive: drawerMode == .emoji,
+            isSettingsActive: drawerMode == .settings
         )
     }
 
@@ -1509,6 +1524,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keysSurface.isHidden = (drawerMode != .none)
         clipboardDrawer.isHidden = (drawerMode != .clipboard)
         emojiDrawer.isHidden = (drawerMode != .emoji)
+        settingsDrawer.isHidden = (drawerMode != .settings)
 
         if drawerMode == .clipboard {
             clipboardStore.reload()
@@ -1520,6 +1536,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             )
         } else if drawerMode == .emoji {
             emojiDrawer.applyTheme(isDark: isDarkTheme)
+        } else if drawerMode == .settings {
+            settingsDrawer.update(settings: settings, isDark: isDarkTheme)
         }
         refreshTopBar()
     }
@@ -1641,6 +1659,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .predictions:
             showingPredictions.toggle()
             refreshTopBar()
+        case .settings:
+            toggleDrawer(.settings)
         case .dismiss:
             dismissKeyboard()
         }
@@ -1690,5 +1710,45 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     func emojiDrawerDidClose() {
         toggleDrawer(.emoji)
+    }
+
+    // MARK: - SettingsDrawerDelegate
+    func settingsDrawerDidChangeAutocorrectIntensity(_ intensity: AutocorrectIntensity) {
+        settings.autocorrectIntensity = intensity
+        settings.enableAutocorrect = (intensity != .off)
+        SharedStore.shared.saveSettings(settings)
+        refreshSuggestions()
+        refreshTopBar()
+    }
+
+    func settingsDrawerDidToggleAutoCapitalize(_ enabled: Bool) {
+        settings.autoCapitalize = enabled
+        SharedStore.shared.saveSettings(settings)
+        updateAutoCapitalization()
+    }
+
+    func settingsDrawerDidToggleDoubleSpacePeriod(_ enabled: Bool) {
+        settings.doubleSpacePeriod = enabled
+        SharedStore.shared.saveSettings(settings)
+    }
+
+    func settingsDrawerDidToggleKeyPopups(_ enabled: Bool) {
+        settings.enableKeyPopups = enabled
+        SharedStore.shared.saveSettings(settings)
+    }
+
+    func settingsDrawerDidToggleHaptics(_ enabled: Bool) {
+        settings.enableHaptics = enabled
+        SharedStore.shared.saveSettings(settings)
+    }
+
+    func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool) {
+        settings.showCommaAndPeriod = enabled
+        SharedStore.shared.saveSettings(settings)
+        rebuildKeys()
+    }
+
+    func settingsDrawerDidClose() {
+        toggleDrawer(.settings)
     }
 }

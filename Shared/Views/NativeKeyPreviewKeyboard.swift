@@ -729,6 +729,8 @@ public struct NativeKeyPreviewKeyboard: View {
             showEmojiDrawer.toggle()
         case .predictions:
             showingPredictions.toggle()
+        case .settings:
+            showToast("Quick Settings drawer opens in the iOS keyboard")
         case .dismiss:
             showClipboardDrawer = false
             showEmojiDrawer = false

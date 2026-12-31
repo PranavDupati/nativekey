@@ -73,7 +73,8 @@ final class KeyboardTopBarView: UIView {
         canUndo: Bool,
         canRedo: Bool,
         isClipboardActive: Bool,
-        isEmojiActive: Bool
+        isEmojiActive: Bool,
+        isSettingsActive: Bool = false
     ) {
         self.isDarkTheme = isDark
         self.currentSuggestions = suggestions.isEmpty ? ["I", "The", "I'm"] : suggestions
@@ -137,7 +138,9 @@ final class KeyboardTopBarView: UIView {
         for idx in actionButtons.indices {
             let action = actionButtons[idx].action
             let button = actionButtons[idx].button
-            let isHighlighted = (action == .clipboard && isClipboardActive) || (action == .emoji && isEmojiActive)
+            let isHighlighted = (action == .clipboard && isClipboardActive) ||
+                (action == .emoji && isEmojiActive) ||
+                (action == .settings && isSettingsActive)
             let isDisabled = (action == .undo && !canUndo) || (action == .redo && !canRedo)
 
             guard isHighlighted != actionButtons[idx].lastHighlighted || isDisabled != actionButtons[idx].lastDisabled else {

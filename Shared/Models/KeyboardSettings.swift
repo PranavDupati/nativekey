@@ -30,7 +30,7 @@ public enum AutocorrectIntensity: String, Codable, CaseIterable, Identifiable, S
 public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var topBarMode: TopBarDisplayMode = .hybrid
     public var leftPinnedActions: [TopBarAction] = [.clipboard]
-    public var rightPinnedActions: [TopBarAction] = [.undo]
+    public var rightPinnedActions: [TopBarAction] = [.undo, .settings]
     public var appearance: KeyboardAppearancePreference = .dark
     public var showCommaAndPeriod: Bool = true
     public var iPadFloatingMode: Bool = false
