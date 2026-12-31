@@ -69,6 +69,24 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         }
     }
 
+    /// Solid filled SF Symbol variant used inside Function-style borderless frosted bubbles.
+    public var filledSystemImage: String {
+        switch self {
+        case .clipboard: return "doc.on.clipboard.fill"
+        case .undo: return "arrow.uturn.backward"
+        case .redo: return "arrow.uturn.forward"
+        case .paste: return "clipboard.fill"
+        case .copy: return "doc.on.doc.fill"
+        case .selectAll: return "arrow.backward.to.line"
+        case .cursorLeft: return "chevron.left"
+        case .cursorRight: return "chevron.right"
+        case .emoji: return "face.smiling.fill"
+        case .predictions: return "text.word.spacing"
+        case .settings: return "gearshape.fill"
+        case .dismiss: return "keyboard.chevron.compact.down.fill"
+        }
+    }
+
     public var subtitle: String {
         switch self {
         case .clipboard: return "Open local clipboard history drawer"

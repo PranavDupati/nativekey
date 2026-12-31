@@ -188,7 +188,7 @@ public struct NativeKeyPreviewKeyboard: View {
                     } else {
                         topBarDivider
                     }
-                    actionButton(.predictions, width: settings.bubbleTopBarActions ? 34 : 32)
+                    actionButton(.predictions, width: settings.bubbleTopBarActions ? 36 : 32)
                         .accessibilityLabel("Return to shortcuts")
                 }
 
@@ -205,7 +205,7 @@ public struct NativeKeyPreviewKeyboard: View {
                             topBarDivider
                         }
                     }
-                    actionButton(action, width: settings.bubbleTopBarActions ? 34 : nil)
+                    actionButton(action, width: settings.bubbleTopBarActions ? 36 : nil)
                         .frame(maxWidth: settings.bubbleTopBarActions ? nil : .infinity)
                 }
 
@@ -217,7 +217,7 @@ public struct NativeKeyPreviewKeyboard: View {
                 if !leftList.isEmpty {
                     HStack(spacing: bubbled ? 6 : 2) {
                         ForEach(leftList) { action in
-                            actionButton(action, width: bubbled ? 34 : 32)
+                            actionButton(action, width: bubbled ? 36 : 32)
                         }
                     }
                     if bubbled {
@@ -237,13 +237,13 @@ public struct NativeKeyPreviewKeyboard: View {
                     }
                     HStack(spacing: bubbled ? 6 : 2) {
                         ForEach(rightList) { action in
-                            actionButton(action, width: bubbled ? 34 : 32)
+                            actionButton(action, width: bubbled ? 36 : 32)
                         }
                     }
                 }
             }
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, settings.bubbleTopBarActions ? 10 : 18)
     }
 
     private func predictionSlots(_ words: [String]) -> some View {
@@ -275,31 +275,24 @@ public struct NativeKeyPreviewKeyboard: View {
         return Button {
             performTopBarAction(action)
         } label: {
-            Image(systemName: action.systemImage)
-                .font(.system(size: bubbled ? 14.5 : 15, weight: .medium))
+            Image(systemName: bubbled ? action.filledSystemImage : action.systemImage)
+                .font(.system(size: bubbled ? 15.5 : 15, weight: bubbled ? .semibold : .medium))
                 .foregroundStyle(
                     isActive
                         ? (isDark ? Color.white : Color.accentColor)
                         : (bubbled
-                            ? (isDark ? Color.white.opacity(isDisabled ? 0.31 : 0.92) : Color.black.opacity(isDisabled ? 0.29 : 0.84))
+                            ? (isDark ? Color.white.opacity(isDisabled ? 0.36 : 1.0) : Color(white: 0.12).opacity(isDisabled ? 0.36 : 0.92))
                             : (isDark ? Color.white.opacity(isDisabled ? 0.30 : 0.80) : Color.black.opacity(isDisabled ? 0.28 : 0.76)))
                 )
-                .frame(width: width, height: bubbled ? 34 : 32)
+                .frame(width: width, height: bubbled ? 36 : 32)
                 .padding(.horizontal, width == nil ? 6 : 0)
                 .background {
                     if bubbled {
                         let fill: Color = isActive
-                            ? (isDark ? Color.white.opacity(0.36) : Color.accentColor.opacity(0.20))
-                            : (isDark ? Color.white.opacity(isDisabled ? 0.12 : 0.22) : Color.white.opacity(isDisabled ? 0.56 : 0.88))
-                        let stroke: Color = isActive
-                            ? (isDark ? Color.white.opacity(0.38) : Color.accentColor.opacity(0.35))
-                            : (isDark ? Color.white.opacity(isDisabled ? 0.08 : 0.22) : Color.black.opacity(0.08))
-                        Capsule()
+                            ? (isDark ? Color.white.opacity(0.38) : Color.accentColor.opacity(0.18))
+                            : (isDark ? Color.white.opacity(isDisabled ? 0.14 : 0.24) : Color.white.opacity(isDisabled ? 0.62 : 0.92))
+                        Circle()
                             .fill(fill)
-                            .overlay(
-                                Capsule()
-                                    .stroke(stroke, lineWidth: isActive ? 0.75 : 0.7)
-                            )
                     } else if isActive {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(isDark ? Color.white.opacity(0.20) : Color.accentColor.opacity(0.16))
