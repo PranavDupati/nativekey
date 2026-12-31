@@ -206,6 +206,7 @@ struct LiveDemoRootView: View {
                         .pickerStyle(.segmented)
 
                         Toggle("Dedicated , and . beside spacebar", isOn: $settings.showCommaAndPeriod)
+                        Toggle("Bubbled top bar buttons", isOn: $settings.bubbleTopBarActions)
                         Toggle("Key press popup callouts (iPhone)", isOn: $settings.enableKeyPopups)
                         Toggle("Auto-capitalize sentences", isOn: $settings.autoCapitalize)
                         VStack(alignment: .leading, spacing: 4) {

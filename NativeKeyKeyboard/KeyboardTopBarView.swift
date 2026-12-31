@@ -21,6 +21,7 @@ final class KeyboardTopBarView: UIView {
         let maxSuggestions: Int
         let showFloatToggle: Bool
         let isFloating: Bool
+        let bubbleActions: Bool
         let isDark: Bool
     }
 
@@ -31,6 +32,7 @@ final class KeyboardTopBarView: UIView {
     private var actionButtons: [(action: TopBarAction, button: UIButton, lastHighlighted: Bool, lastDisabled: Bool)] = []
     private var currentSuggestions: [String] = ["I", "The", "I'm"]
     private var isDarkTheme: Bool = true
+    private var isBubbled: Bool = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -68,6 +70,7 @@ final class KeyboardTopBarView: UIView {
         maxSuggestions: Int = 3,
         showFloatToggle: Bool = false,
         isFloating: Bool = false,
+        bubbleActions: Bool = false,
         isDark: Bool,
         clipboardCount: Int,
         canUndo: Bool,
@@ -77,6 +80,7 @@ final class KeyboardTopBarView: UIView {
         isSettingsActive: Bool = false
     ) {
         self.isDarkTheme = isDark
+        self.isBubbled = bubbleActions
         self.currentSuggestions = suggestions.isEmpty ? ["I", "The", "I'm"] : suggestions
 
         let sig = LayoutSignature(
@@ -87,6 +91,7 @@ final class KeyboardTopBarView: UIView {
             maxSuggestions: maxSuggestions,
             showFloatToggle: showFloatToggle,
             isFloating: isFloating,
+            bubbleActions: bubbleActions,
             isDark: isDark
         )
 
@@ -159,16 +164,42 @@ final class KeyboardTopBarView: UIView {
             }
 
             if var config = button.configuration {
-                if isHighlighted {
-                    config.baseForegroundColor = isDark ? .white : .systemBlue
-                    config.background.backgroundColor = isDark
-                        ? UIColor.white.withAlphaComponent(0.22)
-                        : UIColor.systemBlue.withAlphaComponent(0.16)
-                    config.background.cornerRadius = 10
+                if isBubbled {
+                    // Circular frosted glass bubble inspired by Function Keyboard (by Jake Mor).
+                    config.cornerStyle = .capsule
+                    if isHighlighted {
+                        config.baseForegroundColor = isDark ? .white : .systemBlue
+                        config.background.backgroundColor = isDark
+                            ? UIColor.white.withAlphaComponent(0.36)
+                            : UIColor.systemBlue.withAlphaComponent(0.20)
+                        config.background.strokeColor = isDark
+                            ? UIColor.white.withAlphaComponent(0.38)
+                            : UIColor.systemBlue.withAlphaComponent(0.35)
+                        config.background.strokeWidth = 0.75
+                    } else {
+                        let baseColor = isDark ? UIColor.white.withAlphaComponent(0.92) : UIColor.black.withAlphaComponent(0.84)
+                        config.baseForegroundColor = isDisabled ? baseColor.withAlphaComponent(0.34) : baseColor
+                        config.background.backgroundColor = isDark
+                            ? UIColor.white.withAlphaComponent(isDisabled ? 0.12 : 0.22)
+                            : UIColor.white.withAlphaComponent(isDisabled ? 0.56 : 0.88)
+                        config.background.strokeColor = isDark
+                            ? UIColor.white.withAlphaComponent(isDisabled ? 0.08 : 0.22)
+                            : UIColor.black.withAlphaComponent(0.08)
+                        config.background.strokeWidth = 0.7
+                    }
                 } else {
-                    let baseColor = isDark ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76)
-                    config.baseForegroundColor = isDisabled ? baseColor.withAlphaComponent(0.32) : baseColor
-                    config.background.backgroundColor = .clear
+                    if isHighlighted {
+                        config.baseForegroundColor = isDark ? .white : .systemBlue
+                        config.background.backgroundColor = isDark
+                            ? UIColor.white.withAlphaComponent(0.22)
+                            : UIColor.systemBlue.withAlphaComponent(0.16)
+                        config.background.cornerRadius = 10
+                    } else {
+                        let baseColor = isDark ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76)
+                        config.baseForegroundColor = isDisabled ? baseColor.withAlphaComponent(0.32) : baseColor
+                        config.background.backgroundColor = .clear
+                    }
+                    config.background.strokeWidth = 0
                 }
                 button.configuration = config
             }
@@ -187,14 +218,14 @@ final class KeyboardTopBarView: UIView {
         case .predictions:
             stackView.addArrangedSubview(makePredictionStack(count: sig.maxSuggestions))
             if sig.showingPredictions {
-                stackView.addArrangedSubview(makeDivider())
-                let back = makeActionGroup([.predictions])
+                stackView.addArrangedSubview(sig.bubbleActions ? makeSpacer(width: 6) : makeDivider())
+                let back = makeActionGroup([.predictions], bubbled: sig.bubbleActions)
                 actionButtons.last?.button.accessibilityLabel = "Return to shortcuts"
                 stackView.addArrangedSubview(back)
             }
             if sig.showFloatToggle {
-                stackView.addArrangedSubview(makeDivider())
-                stackView.addArrangedSubview(makeFloatToggleButton(isFloating: sig.isFloating))
+                stackView.addArrangedSubview(sig.bubbleActions ? makeSpacer(width: 6) : makeDivider())
+                stackView.addArrangedSubview(makeFloatToggleButton(isFloating: sig.isFloating, bubbled: sig.bubbleActions))
             }
 
         case .shortcuts:
@@ -207,26 +238,31 @@ final class KeyboardTopBarView: UIView {
             row.axis = .horizontal
             row.alignment = .center
             row.distribution = .fill
-            row.spacing = 4
+            row.spacing = sig.bubbleActions ? 8 : 4
             // Only buttons share widths. Divider views have a fixed 9-point width.
             var firstButton: UIButton?
             func addButton(_ button: UIButton) {
                 row.addArrangedSubview(button)
-                if let firstButton {
-                    button.widthAnchor.constraint(equalTo: firstButton.widthAnchor).isActive = true
-                } else {
-                    firstButton = button
+                if !sig.bubbleActions {
+                    if let firstButton {
+                        button.widthAnchor.constraint(equalTo: firstButton.widthAnchor).isActive = true
+                    } else {
+                        firstButton = button
+                    }
                 }
+            }
+            if sig.bubbleActions {
+                row.distribution = .equalCentering
             }
             for (idx, action) in actionsToShow.enumerated() {
-                if idx > 0 {
+                if idx > 0 && !sig.bubbleActions {
                     row.addArrangedSubview(makeDivider())
                 }
-                addButton(makeActionButton(for: action, compact: false))
+                addButton(makeActionButton(for: action, compact: false, bubbled: sig.bubbleActions))
             }
             if sig.showFloatToggle {
-                row.addArrangedSubview(makeDivider())
-                addButton(makeFloatToggleButton(isFloating: sig.isFloating))
+                if !sig.bubbleActions { row.addArrangedSubview(makeDivider()) }
+                addButton(makeFloatToggleButton(isFloating: sig.isFloating, bubbled: sig.bubbleActions))
             }
             stackView.addArrangedSubview(row)
 
@@ -235,18 +271,18 @@ final class KeyboardTopBarView: UIView {
             let rightList = Array(sig.rightActions.prefix(sig.isFloating ? 1 : 2))
 
             if !leftList.isEmpty {
-                stackView.addArrangedSubview(makeActionGroup(leftList))
-                stackView.addArrangedSubview(makeDivider())
+                stackView.addArrangedSubview(makeActionGroup(leftList, bubbled: sig.bubbleActions))
+                stackView.addArrangedSubview(sig.bubbleActions ? makeSpacer(width: 6) : makeDivider())
             }
 
             stackView.addArrangedSubview(makePredictionStack(count: sig.maxSuggestions))
 
             if !rightList.isEmpty || sig.showFloatToggle {
-                stackView.addArrangedSubview(makeDivider())
-                let rightGroup = makeActionGroup(rightList)
+                stackView.addArrangedSubview(sig.bubbleActions ? makeSpacer(width: 6) : makeDivider())
+                let rightGroup = makeActionGroup(rightList, bubbled: sig.bubbleActions)
                 if sig.showFloatToggle {
-                    let floatBtn = makeFloatToggleButton(isFloating: sig.isFloating)
-                    floatBtn.widthAnchor.constraint(equalToConstant: 32).isActive = true
+                    let floatBtn = makeFloatToggleButton(isFloating: sig.isFloating, bubbled: sig.bubbleActions)
+                    floatBtn.widthAnchor.constraint(equalToConstant: sig.bubbleActions ? 34 : 32).isActive = true
                     rightGroup.addArrangedSubview(floatBtn)
                 }
                 stackView.addArrangedSubview(rightGroup)
@@ -254,18 +290,25 @@ final class KeyboardTopBarView: UIView {
         }
     }
 
-    private func makeActionGroup(_ actions: [TopBarAction]) -> UIStackView {
+    private func makeActionGroup(_ actions: [TopBarAction], bubbled: Bool) -> UIStackView {
         let bar = UIStackView()
         bar.axis = .horizontal
         bar.alignment = .center
         bar.distribution = .fill
-        bar.spacing = 2
+        bar.spacing = bubbled ? 6 : 2
         for action in actions {
-            let button = makeActionButton(for: action, compact: true)
-            button.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            let button = makeActionButton(for: action, compact: true, bubbled: bubbled)
+            button.widthAnchor.constraint(equalToConstant: bubbled ? 34 : 32).isActive = true
             bar.addArrangedSubview(button)
         }
         return bar
+    }
+
+    private func makeSpacer(width: CGFloat) -> UIView {
+        let v = UIView()
+        v.translatesAutoresizingMaskIntoConstraints = false
+        v.widthAnchor.constraint(equalToConstant: width).isActive = true
+        return v
     }
 
     private func makePredictionStack(count: Int) -> UIStackView {
@@ -303,13 +346,26 @@ final class KeyboardTopBarView: UIView {
         return container
     }
 
-    private func makeActionButton(for action: TopBarAction, compact: Bool) -> UIButton {
+    private func makeActionButton(for action: TopBarAction, compact: Bool, bubbled: Bool) -> UIButton {
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
-        let iconConfig = UIImage.SymbolConfiguration(pointSize: compact ? 15 : 15, weight: .medium)
+        let iconConfig = UIImage.SymbolConfiguration(pointSize: bubbled ? 14.5 : 15, weight: .medium)
         config.image = UIImage(systemName: action.systemImage, withConfiguration: iconConfig)
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
-        config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76)
+        config.contentInsets = bubbled
+            ? NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+            : NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
+        config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.92) : UIColor.black.withAlphaComponent(0.84)
+        if bubbled {
+            config.cornerStyle = .capsule
+            config.background.backgroundColor = isDarkTheme
+                ? UIColor.white.withAlphaComponent(0.22)
+                : UIColor.white.withAlphaComponent(0.88)
+            config.background.strokeColor = isDarkTheme
+                ? UIColor.white.withAlphaComponent(0.22)
+                : UIColor.black.withAlphaComponent(0.08)
+            config.background.strokeWidth = 0.7
+            button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        }
         button.configuration = config
         button.accessibilityLabel = action.title
         button.heightAnchor.constraint(equalToConstant: 34).isActive = true
@@ -321,13 +377,26 @@ final class KeyboardTopBarView: UIView {
         return button
     }
 
-    private func makeFloatToggleButton(isFloating: Bool) -> UIButton {
+    private func makeFloatToggleButton(isFloating: Bool, bubbled: Bool) -> UIButton {
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
         let icon = isFloating ? "rectangle.expand.vertical" : "pip.enter"
         config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.5, weight: .medium))
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
-        config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.78) : UIColor.black.withAlphaComponent(0.74)
+        config.contentInsets = bubbled
+            ? NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+            : NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
+        config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.88) : UIColor.black.withAlphaComponent(0.80)
+        if bubbled {
+            config.cornerStyle = .capsule
+            config.background.backgroundColor = isDarkTheme
+                ? UIColor.white.withAlphaComponent(0.22)
+                : UIColor.white.withAlphaComponent(0.88)
+            config.background.strokeColor = isDarkTheme
+                ? UIColor.white.withAlphaComponent(0.22)
+                : UIColor.black.withAlphaComponent(0.08)
+            config.background.strokeWidth = 0.7
+            button.widthAnchor.constraint(equalToConstant: 34).isActive = true
+        }
         button.configuration = config
         button.accessibilityLabel = isFloating ? "Dock Full Width" : "Compact Floating Keyboard"
         button.heightAnchor.constraint(equalToConstant: 34).isActive = true

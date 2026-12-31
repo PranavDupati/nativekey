@@ -1445,6 +1445,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             maxSuggestions: useFullPadLayout ? 5 : 3,
             showFloatToggle: isRegularPad,
             isFloating: isFloatingPadMode,
+            bubbleActions: settings.bubbleTopBarActions,
             isDark: isDarkTheme,
             clipboardCount: clipboardStore.items.count,
             canUndo: historyTracker.canUndo,
@@ -1852,6 +1853,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool) {
         settings.enableKeyFlicks = enabled
         SharedStore.shared.saveSettings(settings)
+    }
+
+    func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool) {
+        settings.bubbleTopBarActions = enabled
+        SharedStore.shared.saveSettings(settings)
+        refreshTopBar()
     }
 
     func settingsDrawerDidClose() {

@@ -183,8 +183,12 @@ public struct NativeKeyPreviewKeyboard: View {
             case .predictions:
                 predictionSlots(currentSuggestions)
                 if showingPredictions {
-                    topBarDivider
-                    actionButton(.predictions, width: 32)
+                    if settings.bubbleTopBarActions {
+                        Spacer().frame(width: 6)
+                    } else {
+                        topBarDivider
+                    }
+                    actionButton(.predictions, width: settings.bubbleTopBarActions ? 34 : 32)
                         .accessibilityLabel("Return to shortcuts")
                 }
 
@@ -194,31 +198,46 @@ public struct NativeKeyPreviewKeyboard: View {
                     ? [.clipboard, .undo, .redo, .paste, .cursorLeft, .cursorRight]
                     : Array(combined.prefix(7))
                 ForEach(Array(actions.enumerated()), id: \.element.id) { index, action in
-                    if index > 0 { topBarDivider }
-                    actionButton(action, width: nil)
-                        .frame(maxWidth: .infinity)
+                    if index > 0 {
+                        if settings.bubbleTopBarActions {
+                            Spacer(minLength: 4)
+                        } else {
+                            topBarDivider
+                        }
+                    }
+                    actionButton(action, width: settings.bubbleTopBarActions ? 34 : nil)
+                        .frame(maxWidth: settings.bubbleTopBarActions ? nil : .infinity)
                 }
 
             case .hybrid:
                 let leftList = Array(settings.leftPinnedActions.prefix(isFloatingCard ? 1 : 2))
                 let rightList = Array(settings.rightPinnedActions.prefix(isFloatingCard ? 1 : 2))
+                let bubbled = settings.bubbleTopBarActions
 
                 if !leftList.isEmpty {
-                    HStack(spacing: 2) {
+                    HStack(spacing: bubbled ? 6 : 2) {
                         ForEach(leftList) { action in
-                            actionButton(action, width: 32)
+                            actionButton(action, width: bubbled ? 34 : 32)
                         }
                     }
-                    topBarDivider
+                    if bubbled {
+                        Spacer().frame(width: 6)
+                    } else {
+                        topBarDivider
+                    }
                 }
 
                 predictionSlots(currentSuggestions)
 
                 if !rightList.isEmpty {
-                    topBarDivider
-                    HStack(spacing: 2) {
+                    if bubbled {
+                        Spacer().frame(width: 6)
+                    } else {
+                        topBarDivider
+                    }
+                    HStack(spacing: bubbled ? 6 : 2) {
                         ForEach(rightList) { action in
-                            actionButton(action, width: 32)
+                            actionButton(action, width: bubbled ? 34 : 32)
                         }
                     }
                 }
@@ -251,21 +270,37 @@ public struct NativeKeyPreviewKeyboard: View {
     private func actionButton(_ action: TopBarAction, width: CGFloat?) -> some View {
         let isActive = (action == .clipboard && showClipboardDrawer) || (action == .emoji && showEmojiDrawer)
         let isDisabled = (action == .undo && !historyTracker.canUndo) || (action == .redo && !historyTracker.canRedo)
+        let bubbled = settings.bubbleTopBarActions
 
         return Button {
             performTopBarAction(action)
         } label: {
             Image(systemName: action.systemImage)
-                .font(.system(size: 15, weight: .medium))
+                .font(.system(size: bubbled ? 14.5 : 15, weight: .medium))
                 .foregroundStyle(
                     isActive
                         ? (isDark ? Color.white : Color.accentColor)
-                        : (isDark ? Color.white.opacity(isDisabled ? 0.30 : 0.80) : Color.black.opacity(isDisabled ? 0.28 : 0.76))
+                        : (bubbled
+                            ? (isDark ? Color.white.opacity(isDisabled ? 0.31 : 0.92) : Color.black.opacity(isDisabled ? 0.29 : 0.84))
+                            : (isDark ? Color.white.opacity(isDisabled ? 0.30 : 0.80) : Color.black.opacity(isDisabled ? 0.28 : 0.76)))
                 )
-                .frame(width: width, height: 32)
+                .frame(width: width, height: bubbled ? 34 : 32)
                 .padding(.horizontal, width == nil ? 6 : 0)
                 .background {
-                    if isActive {
+                    if bubbled {
+                        let fill: Color = isActive
+                            ? (isDark ? Color.white.opacity(0.36) : Color.accentColor.opacity(0.20))
+                            : (isDark ? Color.white.opacity(isDisabled ? 0.12 : 0.22) : Color.white.opacity(isDisabled ? 0.56 : 0.88))
+                        let stroke: Color = isActive
+                            ? (isDark ? Color.white.opacity(0.38) : Color.accentColor.opacity(0.35))
+                            : (isDark ? Color.white.opacity(isDisabled ? 0.08 : 0.22) : Color.black.opacity(0.08))
+                        Capsule()
+                            .fill(fill)
+                            .overlay(
+                                Capsule()
+                                    .stroke(stroke, lineWidth: isActive ? 0.75 : 0.7)
+                            )
+                    } else if isActive {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                             .fill(isDark ? Color.white.opacity(0.20) : Color.accentColor.opacity(0.16))
                     }

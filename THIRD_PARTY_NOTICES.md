@@ -53,3 +53,6 @@ SOFTWARE.
 ## Touch Typing, Rollover & Dynamic Key-Target Resizing
 - **AOSP LatinIME** (`PointerTracker` / `KeyDetector`, Apache License 2.0) — referenced for multi-touch rollover sequencing, key-proximity tolerance, and hysteresis design (`KeyboardViewController.swift`, `KeyTargetResolver.swift`).
 - **Usability Guided Key-Target Resizing for Soft Keyboards** (Asela Gunawardana, Tim Paek & Christopher Meek, ACM CHI 2010 / Microsoft Research) — Bayesian combination of bivariate Gaussian touch likelihood and next-letter dictionary probabilities (`KeyTargetResolver.swift`, `AutocorrectEngine.nextLetterPriors`).
+
+## Design Inspiration
+- **[Function Keyboard](https://apps.apple.com/us/app/function-keyboard/id6830250521)** by **Jake Mor** — visual inspiration for the optional **Bubbled Side Buttons** top-bar style (`bubbleTopBarActions`). All code and graphics in `nativekey` are independently written.

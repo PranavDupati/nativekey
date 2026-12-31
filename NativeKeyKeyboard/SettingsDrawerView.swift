@@ -9,6 +9,7 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleHaptics(_ enabled: Bool)
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool)
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool)
+    func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool)
     func settingsDrawerDidClose()
 }
 
@@ -31,6 +32,7 @@ final class SettingsDrawerView: UIView {
     private let keyPopupSwitch = UISwitch()
     private let hapticsSwitch = UISwitch()
     private let keyFlicksSwitch = UISwitch()
+    private let bubbleBarSwitch = UISwitch()
     private let commaPeriodSwitch = UISwitch()
 
     private var rowTitleLabels: [UILabel] = []
@@ -115,6 +117,10 @@ final class SettingsDrawerView: UIView {
         rowsStack.addArrangedSubview(makeToggleRow(title: "Pull-Down Key Flicks", toggle: keyFlicksSwitch) { [weak self] in
             guard let self else { return }
             self.delegate?.settingsDrawerDidToggleKeyFlicks(self.keyFlicksSwitch.isOn)
+        })
+        rowsStack.addArrangedSubview(makeToggleRow(title: "Bubbled Top Bar Actions", toggle: bubbleBarSwitch) { [weak self] in
+            guard let self else { return }
+            self.delegate?.settingsDrawerDidToggleBubbleTopBar(self.bubbleBarSwitch.isOn)
         })
         rowsStack.addArrangedSubview(makeToggleRow(title: "Dedicated , and . Keys", toggle: commaPeriodSwitch) { [weak self] in
             guard let self else { return }
@@ -219,6 +225,7 @@ final class SettingsDrawerView: UIView {
         keyPopupSwitch.isOn = settings.enableKeyPopups
         hapticsSwitch.isOn = settings.enableHaptics
         keyFlicksSwitch.isOn = settings.enableKeyFlicks
+        bubbleBarSwitch.isOn = settings.bubbleTopBarActions
         commaPeriodSwitch.isOn = settings.showCommaAndPeriod
 
         let cardColor = isDark ? UIColor.white.withAlphaComponent(0.12) : UIColor.white.withAlphaComponent(0.76)

@@ -22,6 +22,10 @@ struct TopBarCustomizerView: View {
                     Text(viewModel.settings.topBarMode.description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    Toggle("Bubbled Side Buttons", isOn: $viewModel.settings.bubbleTopBarActions)
+                    Text("Wraps pinned top-bar shortcuts in circular frosted glass bubbles (inspired by Function Keyboard by Jake Mor).")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
 
                 Section {
@@ -86,6 +90,7 @@ struct TopBarCustomizerView: View {
                         viewModel.settings.topBarMode = defaults.topBarMode
                         viewModel.settings.leftPinnedActions = defaults.leftPinnedActions
                         viewModel.settings.rightPinnedActions = defaults.rightPinnedActions
+                        viewModel.settings.bubbleTopBarActions = defaults.bubbleTopBarActions
                     }
                 }
             }

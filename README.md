@@ -34,6 +34,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [PRIVACY.md](PRIVACY.md), [THIRD_PARTY_N
 - **Swift SymSpell & Norvig references**: [SymSpellSwift](https://github.com/gdetari/SymSpellSwift) (MIT) and [pyspellchecker](https://github.com/barrust/pyspellchecker) / Peter Norvig's `edits1` algorithm (MIT) for rare-word transposition fallback.
 - **Swipe / glide typing architecture**: **SHARK2** (Kristensson & Zhai, ACM UIST 2004), informed by [FlorisBoard](https://github.com/florisboard/florisboard) (Apache-2.0) and [Decode_Gesture_SHARK2_algo](https://github.com/Trisha11r/Decode_Gesture_SHARK2_algo), implemented natively in offline Swift (`SIMD2<Float>` + SymSpell 10k frequency priors).
 - **Touch-typing & dynamic hitboxes**: Informed by **AOSP LatinIME** (`PointerTracker` / `KeyDetector`, Apache-2.0) and **Gunawardana, Paek & Meek** (ACM CHI 2010 Bayesian key-target resizing), running locally with zero network calls.
+- **Bubbled top-bar buttons (design inspiration)**: [Function Keyboard](https://apps.apple.com/us/app/function-keyboard/id6830250521) by **Jake Mor**.
 
 ## License
 MIT License — see [LICENSE](LICENSE).
