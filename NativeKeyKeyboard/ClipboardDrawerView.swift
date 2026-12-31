@@ -7,6 +7,7 @@ protocol ClipboardDrawerDelegate: AnyObject {
     func clipboardDrawerDidTogglePin(_ item: ClipboardItem)
     func clipboardDrawerDidDelete(_ item: ClipboardItem)
     func clipboardDrawerDidRequestClearUnpinned()
+    func clipboardDrawerDidCycleAutocorrectIntensity()
     func clipboardDrawerDidClose()
 }
 
@@ -17,6 +18,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
 
     private let headerLabel = UILabel()
     private let statusLabel = UILabel()
+    private let autocorrectButton = UIButton(type: .system)
     private let captureButton = UIButton(type: .system)
     private let clearButton = UIButton(type: .system)
     private let closeButton = UIButton(type: .system)
@@ -26,6 +28,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
     private var items: [ClipboardItem] = []
     private var isDarkTheme: Bool = true
     private var hasFullAccess: Bool = false
+    private var hasLoadedOnce: Bool = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -83,6 +86,24 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         statusLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(statusLabel)
 
+        var autoConfig = UIButton.Configuration.plain()
+        autoConfig.title = "Auto: Balanced"
+        autoConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = .systemFont(ofSize: 11, weight: .semibold)
+            return outgoing
+        }
+        autoConfig.contentInsets = NSDirectionalEdgeInsets(top: 3, leading: 8, bottom: 3, trailing: 8)
+        autoConfig.cornerStyle = .capsule
+        autocorrectButton.configuration = autoConfig
+        autocorrectButton.translatesAutoresizingMaskIntoConstraints = false
+        autocorrectButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        autocorrectButton.setContentHuggingPriority(.required, for: .horizontal)
+        autocorrectButton.addAction(UIAction { [weak self] _ in
+            self?.delegate?.clipboardDrawerDidCycleAutocorrectIntensity()
+        }, for: .touchUpInside)
+        addSubview(autocorrectButton)
+
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
         tableView.dataSource = self
@@ -119,9 +140,12 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
             captureButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
             captureButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
-            statusLabel.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 1),
+            statusLabel.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 2),
             statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            statusLabel.trailingAnchor.constraint(equalTo: autocorrectButton.leadingAnchor, constant: -8),
+
+            autocorrectButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            autocorrectButton.centerYAnchor.constraint(equalTo: statusLabel.centerYAnchor),
 
             tableView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 4),
             tableView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -135,7 +159,15 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         ])
     }
 
-    func update(items: [ClipboardItem], isDark: Bool, hasFullAccess: Bool, statusMessage: String?) {
+    func update(
+        items: [ClipboardItem],
+        isDark: Bool,
+        hasFullAccess: Bool,
+        autocorrectIntensity: AutocorrectIntensity = .balanced,
+        statusMessage: String?
+    ) {
+        let needsReload = !hasLoadedOnce || items != self.items || isDark != self.isDarkTheme
+        hasLoadedOnce = true
         self.items = items
         self.isDarkTheme = isDark
         self.hasFullAccess = hasFullAccess
@@ -150,6 +182,12 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
             ? UIColor.white.withAlphaComponent(0.20)
             : UIColor.systemBlue.withAlphaComponent(0.14)
         captureButton.configuration?.baseForegroundColor = isDark ? .white : .systemBlue
+
+        autocorrectButton.configuration?.title = "Auto: \(autocorrectIntensity.title)"
+        autocorrectButton.configuration?.background.backgroundColor = autocorrectIntensity == .aggressive
+            ? (isDark ? UIColor.systemBlue.withAlphaComponent(0.45) : UIColor.systemBlue.withAlphaComponent(0.22))
+            : (isDark ? UIColor.white.withAlphaComponent(0.14) : UIColor.black.withAlphaComponent(0.08))
+        autocorrectButton.configuration?.baseForegroundColor = isDark ? .white : (autocorrectIntensity == .off ? .secondaryLabel : .label)
 
         if let statusMessage {
             statusLabel.text = statusMessage
@@ -168,7 +206,9 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         emptyLabel.textColor = secondary
         emptyLabel.isHidden = !items.isEmpty
         tableView.isHidden = items.isEmpty
-        tableView.reloadData()
+        if needsReload {
+            tableView.reloadData()
+        }
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
@@ -202,6 +242,11 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
 
 private final class ClipboardItemCell: UITableViewCell {
     static let reuseID = "ClipboardItemCell"
+    private static let relativeFormatter: RelativeDateTimeFormatter = {
+        let formatter = RelativeDateTimeFormatter()
+        formatter.unitsStyle = .abbreviated
+        return formatter
+    }()
 
     private let cardView = UIView()
     private let textSnippetLabel = UILabel()
@@ -279,9 +324,7 @@ private final class ClipboardItemCell: UITableViewCell {
         textSnippetLabel.text = item.previewText
         textSnippetLabel.textColor = isDark ? .white : .label
 
-        let formatter = RelativeDateTimeFormatter()
-        formatter.unitsStyle = .abbreviated
-        let age = formatter.localizedString(for: item.createdAt, relativeTo: Date())
+        let age = Self.relativeFormatter.localizedString(for: item.createdAt, relativeTo: Date())
         metaLabel.text = "\(item.isPinned ? "Pinned · " : "")\(item.characterCountLabel) · \(age)"
         metaLabel.textColor = isDark ? UIColor.white.withAlphaComponent(0.55) : UIColor.secondaryLabel
 

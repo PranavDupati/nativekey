@@ -16,22 +16,37 @@ public final class SwipeTypingEngine: Sendable {
 
     private let entriesByFirst: [Character: [Entry]]
 
+    /// Deduplicated lowercase-unique lexicon shared across `SuggestionEngine`, `AutocorrectEngine`, and swipe decoding.
+    public static let uniqueLexiconWords: [String] = {
+        var seen = Set<String>()
+        seen.reserveCapacity(lexiconWords.count)
+        var out: [String] = []
+        out.reserveCapacity(lexiconWords.count)
+        for word in lexiconWords {
+            let lower = word.lowercased()
+            if seen.insert(lower).inserted {
+                out.append(word)
+            }
+        }
+        return out
+    }()
+
     private init() {
         var list: [Entry] = []
-        var seen = Set<String>()
-        for (rank, raw) in Self.lexiconWords.enumerated() {
+        let unique = Self.uniqueLexiconWords
+        list.reserveCapacity(unique.count)
+        for (rank, raw) in unique.enumerated() {
             let lower = raw.lowercased()
             // Apostrophes are available only as alternates on the letters page.
             let letters = lower.filter { $0 != "'" && $0 != "’" }
-            guard letters.count >= 2, !seen.contains(lower) else { continue }
-            seen.insert(lower)
+            guard letters.count >= 2, let first = letters.first, let last = letters.last else { continue }
             // Earlier words in the frequency list get a slight natural preference.
-            let boost = max(0.0, 1.0 - (Double(rank) / Double(Self.lexiconWords.count))) * 0.42
+            let boost = max(0.0, 1.0 - (Double(rank) / Double(unique.count))) * 0.42
             list.append(Entry(
                 word: raw,
                 chars: Array(letters),
-                first: letters.first!,
-                last: letters.last!,
+                first: first,
+                last: last,
                 frequencyBoost: boost
             ))
         }
@@ -56,101 +71,125 @@ public final class SwipeTypingEngine: Sendable {
         guard maxResults > 0, path.count >= 3, !keyCenters.isEmpty, keyWidth > 8 else { return [] }
 
         // Resample touch path uniformly so speed variations don't skew scoring.
-        let sampled = resample(path: path, targetCount: 24)
+        var sampled: [CGPoint] = []
+        sampled.reserveCapacity(24)
+        resample(path: path, targetCount: 24, into: &sampled)
         guard let startPoint = sampled.first, let endPoint = sampled.last else { return [] }
 
         let startCandidates = nearestKeys(to: startPoint, in: keyCenters, count: 3, maxDist: keyWidth * 1.45)
-        let endCandidates = Set(nearestKeys(to: endPoint, in: keyCenters, count: 4, maxDist: keyWidth * 1.65))
+        let endCandidates = nearestKeys(to: endPoint, in: keyCenters, count: 4, maxDist: keyWidth * 1.65)
         guard !startCandidates.isEmpty, !endCandidates.isEmpty else { return [] }
 
+        let endSet = Set(endCandidates)
         let pathLength = polylineLength(sampled)
 
         // Collect plausible entries starting near the first touched key.
-        var candidatePool: [Entry] = []
-        for ch in startCandidates {
-            if let bucket = entriesByFirst[ch] {
-                for entry in bucket where endCandidates.contains(entry.last) {
-                    candidatePool.append(entry)
-                }
-            }
-        }
-        if candidatePool.isEmpty {
-            return []
-        }
-
-        // Compute normalized key-center distances along the swipe path.
         var scored: [(entry: Entry, score: Double)] = []
+        scored.reserveCapacity(32)
+        var wordPoints: [CGPoint] = []
+        wordPoints.reserveCapacity(16)
+        var idealPath: [CGPoint] = []
+        idealPath.reserveCapacity(sampled.count)
         let normUnit = max(18.0, Double(keyWidth))
+        let invSampleCount = 1.0 / Double(sampled.count)
 
-        for entry in candidatePool {
-            // Idealized path through the word's key centers.
-            var wordPoints: [CGPoint] = []
-            var valid = true
-            for ch in entry.chars {
-                if let p = keyCenters[ch] {
-                    // Collapse consecutive duplicate letters in geometric path (e.g. "ll" -> single dwell).
-                    if let prev = wordPoints.last, distance(prev, p) < 1.0 {
-                        continue
+        for ch in startCandidates {
+            guard let bucket = entriesByFirst[ch] else { continue }
+            for entry in bucket where endSet.contains(entry.last) {
+                wordPoints.removeAll(keepingCapacity: true)
+                var valid = true
+                for c in entry.chars {
+                    if let p = keyCenters[c] {
+                        // Collapse consecutive duplicate letters in geometric path (e.g. "ll" -> single dwell).
+                        if let prev = wordPoints.last, distanceSq(prev, p) < 1.0 {
+                            continue
+                        }
+                        wordPoints.append(p)
+                    } else {
+                        valid = false
+                        break
                     }
-                    wordPoints.append(p)
-                } else {
-                    valid = false
-                    break
                 }
+                guard valid, wordPoints.count >= 2, let firstWordPt = wordPoints.first, let lastWordPt = wordPoints.last else { continue }
+
+                // Start & end accuracy reject obvious non-matches before resampling.
+                let startErr = Double(distance(startPoint, firstWordPt)) / normUnit
+                if startErr > 1.35 { continue }
+                let endErr = Double(distance(endPoint, lastWordPt)) / normUnit
+                if endErr > 1.45 { continue }
+
+                resample(path: wordPoints, targetCount: sampled.count, into: &idealPath)
+                var sumDist = 0.0
+                for i in 0..<sampled.count {
+                    sumDist += Double(distance(sampled[i], idealPath[i]))
+                }
+                let avgDist = (sumDist * invSampleCount) / normUnit
+                if avgDist > 1.85 { continue }
+
+                let idealLen = max(1.0, Double(polylineLength(wordPoints)))
+                let lenRatioErr = abs(Double(pathLength) - idealLen) / max(Double(pathLength), idealLen)
+
+                // Lower score = better match.
+                let totalScore = (avgDist * 1.15)
+                    + (startErr * 0.55)
+                    + (endErr * 0.65)
+                    + (lenRatioErr * 0.42)
+                    - entry.frequencyBoost
+                scored.append((entry, totalScore))
             }
-            guard valid, wordPoints.count >= 2 else { continue }
-
-            let idealPath = resample(path: wordPoints, targetCount: sampled.count)
-            var sumDist = 0.0
-            for i in 0..<sampled.count {
-                sumDist += Double(distance(sampled[i], idealPath[i]))
-            }
-            let avgDist = sumDist / Double(sampled.count) / normUnit
-
-            // Start & end accuracy matter most in gesture typing.
-            let startErr = Double(distance(startPoint, wordPoints.first!)) / normUnit
-            let endErr = Double(distance(endPoint, wordPoints.last!)) / normUnit
-
-            // Compare actual vs ideal path length ratio.
-            let idealLen = max(1.0, Double(polylineLength(wordPoints)))
-            let lenRatioErr = abs(Double(pathLength) - idealLen) / max(Double(pathLength), idealLen)
-
-            // Reject words that are way off geometrically.
-            if avgDist > 1.85 || startErr > 1.35 || endErr > 1.45 {
-                continue
-            }
-
-            // Lower score = better match.
-            let totalScore = (avgDist * 1.15)
-                + (startErr * 0.55)
-                + (endErr * 0.65)
-                + (lenRatioErr * 0.42)
-                - entry.frequencyBoost
-            scored.append((entry, totalScore))
         }
 
+        guard !scored.isEmpty else { return [] }
         scored.sort { $0.score < $1.score }
 
         var results: [String] = []
+        results.reserveCapacity(maxResults)
         for item in scored {
             if !results.contains(item.entry.word) {
                 results.append(item.entry.word)
+                if results.count >= maxResults { break }
             }
-            if results.count >= maxResults { break }
         }
         return results
     }
 
     // MARK: - Geometry Helpers
+    /// Direct top-K selection using squared distance — avoids 4 intermediate arrays & sqrt per key.
     private func nearestKeys(to point: CGPoint, in centers: [Character: CGPoint], count: Int, maxDist: CGFloat) -> [Character] {
-        centers
-            .map { (char: $0.key, dist: distance(point, $0.value)) }
-            .filter { $0.dist <= maxDist }
-            .sorted { $0.dist < $1.dist }
-            .prefix(count)
-            .map(\.char)
+        let maxDistSq = maxDist * maxDist
+        var best: [(char: Character, distSq: CGFloat)] = []
+        best.reserveCapacity(count)
+
+        for (char, center) in centers {
+            let dSq = distanceSq(point, center)
+            guard dSq <= maxDistSq else { continue }
+            if best.count < count {
+                best.append((char, dSq))
+                var i = best.count - 1
+                while i > 0 && best[i].distSq < best[i - 1].distSq {
+                    best.swapAt(i, i - 1)
+                    i -= 1
+                }
+            } else if dSq < best[count - 1].distSq {
+                best[count - 1] = (char, dSq)
+                var i = count - 1
+                while i > 0 && best[i].distSq < best[i - 1].distSq {
+                    best.swapAt(i, i - 1)
+                    i -= 1
+                }
+            }
+        }
+        return best.map(\.char)
     }
 
+    @inline(__always)
+    private func distanceSq(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = a.x - b.x
+        let dy = a.y - b.y
+        return dx * dx + dy * dy
+    }
+
+    @inline(__always)
     private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
         hypot(a.x - b.x, a.y - b.y)
     }
@@ -164,15 +203,20 @@ public final class SwipeTypingEngine: Sendable {
         return total
     }
 
-    private func resample(path: [CGPoint], targetCount: Int) -> [CGPoint] {
-        guard path.count >= 2, targetCount >= 2 else { return path }
+    private func resample(path: [CGPoint], targetCount: Int, into result: inout [CGPoint]) {
+        result.removeAll(keepingCapacity: true)
+        guard path.count >= 2, targetCount >= 2 else {
+            result.append(contentsOf: path)
+            return
+        }
         let totalLen = polylineLength(path)
         guard totalLen > 0.001 else {
-            return Array(repeating: path[0], count: targetCount)
+            for _ in 0..<targetCount { result.append(path[0]) }
+            return
         }
 
         let interval = totalLen / CGFloat(targetCount - 1)
-        var result: [CGPoint] = [path[0]]
+        result.append(path[0])
         var accumulated: CGFloat = 0
         var prev = path[0]
         var idx = 1
@@ -182,9 +226,7 @@ public final class SwipeTypingEngine: Sendable {
             let seg = distance(prev, curr)
             if seg > 0.0001 && accumulated + seg >= interval {
                 let t = (interval - accumulated) / seg
-                let nx = prev.x + t * (curr.x - prev.x)
-                let ny = prev.y + t * (curr.y - prev.y)
-                let newPt = CGPoint(x: nx, y: ny)
+                let newPt = CGPoint(x: prev.x + t * (curr.x - prev.x), y: prev.y + t * (curr.y - prev.y))
                 result.append(newPt)
                 prev = newPt
                 accumulated = 0
@@ -198,7 +240,6 @@ public final class SwipeTypingEngine: Sendable {
         while result.count < targetCount {
             result.append(path.last!)
         }
-        return result
     }
 
     // Curated high-frequency offline English lexicon (~1,150 everyday words + contractions + tech words)

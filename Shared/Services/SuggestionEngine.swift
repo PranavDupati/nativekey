@@ -1,6 +1,6 @@
 import Foundation
 
-/// Ultra-lightweight, zero-allocation-spike offline word suggestion engine.
+/// Ultra-lightweight, bucketed offline word suggestion engine.
 /// Uses our compact bundled lexicon instead of loading `UITextChecker`'s heavy
 /// linguistic dictionaries inside the keyboard extension's tight memory budget.
 @MainActor
@@ -29,12 +29,22 @@ public final class SuggestionEngine {
         "nativekey", "Apple", "iPhone", "iPad", "Swift", "Xcode", "GitHub", "clipboard"
     ]
 
-    private static let terms: [(word: String, lower: String)] = {
+    private struct IndexedWord {
+        let raw: String
+        let lower: String
+        let preservesCase: Bool
+    }
+
+    /// First-letter buckets with precomputed lowercase forms (~20× fewer comparisons per keystroke).
+    private static let buckets: [Character: [IndexedWord]] = {
+        var map: [Character: [IndexedWord]] = [:]
         var seen = Set<String>()
-        return (extraTerms + SwipeTypingEngine.lexiconWords).compactMap { word in
-            let lower = word.lowercased()
-            return seen.insert(lower).inserted ? (word, lower) : nil
+        for raw in extraTerms + SwipeTypingEngine.uniqueLexiconWords {
+            let lower = raw.lowercased()
+            guard let first = lower.first, seen.insert(lower).inserted else { continue }
+            map[first, default: []].append(IndexedWord(raw: raw, lower: lower, preservesCase: raw != lower))
         }
+        return map
     }()
 
     public init() {}
@@ -46,11 +56,7 @@ public final class SuggestionEngine {
         }
 
         if context.hasSuffix(" ") || context.hasSuffix("\n") {
-            let previousWord = context
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .components(separatedBy: CharacterSet.whitespacesAndNewlines)
-                .last?
-                .lowercased() ?? ""
+            let previousWord = Self.extractLastWordBeforeWhitespace(from: context).lowercased()
             if let hints = Self.nextWordHints[previousWord] {
                 return Array(hints.prefix(maxCount))
             }
@@ -63,16 +69,18 @@ public final class SuggestionEngine {
         }
 
         let lower = currentWord.lowercased()
+        guard let first = lower.first, let bucket = Self.buckets[first] else {
+            return Array(Self.starterWords.prefix(maxCount))
+        }
+
         let isCap = currentWord.first?.isUppercase == true
         var results: [String] = []
+        results.reserveCapacity(maxCount)
 
-        // First check exact match / high-frequency prefix matches from our curated lexicon.
-        for (raw, candLower) in Self.terms {
-            if candLower.hasPrefix(lower) {
-                let formatted = (isCap && raw == candLower) ? raw.prefix(1).uppercased() + raw.dropFirst() : raw
-                if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
-                    results.append(formatted)
-                }
+        for entry in bucket where entry.lower.hasPrefix(lower) {
+            let formatted = (isCap && !entry.preservesCase) ? entry.raw.prefix(1).uppercased() + entry.raw.dropFirst() : entry.raw
+            if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
+                results.append(formatted)
                 if results.count >= maxCount { break }
             }
         }
@@ -87,10 +95,11 @@ public final class SuggestionEngine {
             }
         }
 
-        return Array(results.prefix(maxCount))
+        return results
     }
 
-    public static func extractCurrentWord(from context: String) -> String {
+    /// Zero-intermediate-array reverse slice extraction.
+    nonisolated public static func extractCurrentWord(from context: String) -> String {
         var start = context.endIndex
         while start > context.startIndex {
             let previous = context.index(before: start)
@@ -99,5 +108,28 @@ public final class SuggestionEngine {
             start = previous
         }
         return String(context[start...])
+    }
+
+    /// Reverse scan for the last word before trailing whitespace without allocating a word array.
+    private static func extractLastWordBeforeWhitespace(from context: String) -> String {
+        var end = context.endIndex
+        while end > context.startIndex {
+            let prev = context.index(before: end)
+            if context[prev].isWhitespace {
+                end = prev
+            } else {
+                break
+            }
+        }
+        var start = end
+        while start > context.startIndex {
+            let prev = context.index(before: start)
+            if context[prev].isWhitespace {
+                break
+            } else {
+                start = prev
+            }
+        }
+        return String(context[start..<end])
     }
 }

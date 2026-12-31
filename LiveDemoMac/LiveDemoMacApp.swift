@@ -208,7 +208,25 @@ struct LiveDemoRootView: View {
                         Toggle("Dedicated , and . beside spacebar", isOn: $settings.showCommaAndPeriod)
                         Toggle("Key press popup callouts (iPhone)", isOn: $settings.enableKeyPopups)
                         Toggle("Auto-capitalize sentences", isOn: $settings.autoCapitalize)
-                        Toggle("Autocorrect typos & contractions", isOn: $settings.enableAutocorrect)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Autocorrect Intensity").font(.caption.weight(.semibold))
+                            Picker("Autocorrect", selection: Binding(
+                                get: { settings.effectiveAutocorrectIntensity },
+                                set: { newValue in
+                                    settings.autocorrectIntensity = newValue
+                                    settings.enableAutocorrect = (newValue != .off)
+                                }
+                            )) {
+                                ForEach(AutocorrectIntensity.allCases) { level in
+                                    Text(level.title).tag(level)
+                                }
+                            }
+                            .labelsHidden()
+                            .pickerStyle(.segmented)
+                            Text(settings.effectiveAutocorrectIntensity.description)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
                         Toggle("Double-space inserts period", isOn: $settings.doubleSpacePeriod)
                     }
 

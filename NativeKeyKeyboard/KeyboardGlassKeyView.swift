@@ -60,17 +60,14 @@ final class KeyboardGlassKeyView: UIView {
         backgroundContainer.frame = bounds
         let radius: CGFloat = bounds.height > 48 ? 10.0 : 8.5
         backgroundContainer.layer.cornerRadius = radius
+        if !isDarkTheme && bounds.width > 0 && bounds.height > 0 {
+            layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
+        } else {
+            layer.shadowPath = nil
+        }
 
         if hasFlickLabel {
-            let isCompact = bounds.height < 48
-            let drop = flickProgress * (bounds.height * 0.28)
-            flickLabelView.font = .systemFont(ofSize: isCompact ? 9.5 : 11.5, weight: .regular)
-            flickLabelView.frame = CGRect(x: 0, y: (isCompact ? 2.5 : 4.0) + drop, width: bounds.width, height: isCompact ? 11 : 14)
-            flickLabelView.transform = CGAffineTransform(scaleX: 1.0 + flickProgress * 0.55, y: 1.0 + flickProgress * 0.55)
-            flickLabelView.alpha = 0.48 + flickProgress * 0.52
-
-            titleLabel.frame = CGRect(x: 2, y: bounds.height * (isCompact ? 0.26 : 0.29) + drop * 0.5, width: bounds.width - 4, height: bounds.height * 0.66)
-            titleLabel.alpha = max(0.18, 1.0 - flickProgress * 0.78)
+            applyFlickGeometry()
         } else {
             let yOffset: CGFloat = (spec.kind == .comma || spec.kind == .period) ? -2.0 : -0.5
             titleLabel.frame = bounds.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: yOffset)
@@ -84,6 +81,21 @@ final class KeyboardGlassKeyView: UIView {
             width: iconSize,
             height: iconSize
         )
+    }
+
+    /// Updates flick visuals directly without triggering a synchronous layout pass during 120 Hz drags.
+    private func applyFlickGeometry() {
+        let isCompact = bounds.height < 48
+        let drop = flickProgress * (bounds.height * 0.28)
+        flickLabelView.font = .systemFont(ofSize: isCompact ? 9.5 : 11.5, weight: .regular)
+        flickLabelView.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: isCompact ? 11 : 14)
+        flickLabelView.center = CGPoint(x: bounds.width * 0.5, y: (isCompact ? 8.0 : 11.0) + drop)
+        let scale = 1.0 + flickProgress * 0.55
+        flickLabelView.transform = CGAffineTransform(scaleX: scale, y: scale)
+        flickLabelView.alpha = 0.48 + flickProgress * 0.52
+
+        titleLabel.frame = CGRect(x: 2, y: bounds.height * (isCompact ? 0.26 : 0.29) + drop * 0.5, width: bounds.width - 4, height: bounds.height * 0.66)
+        titleLabel.alpha = max(0.18, 1.0 - flickProgress * 0.78)
     }
 
     func apply(
@@ -159,9 +171,11 @@ final class KeyboardGlassKeyView: UIView {
 
     func setFlickProgress(_ progress: CGFloat) {
         let clamped = max(0, min(1, progress))
+        guard clamped != flickProgress else { return }
         flickProgress = clamped
-        setNeedsLayout()
-        layoutIfNeeded()
+        if hasFlickLabel {
+            applyFlickGeometry()
+        }
     }
 
     func setPressed(_ pressed: Bool) {

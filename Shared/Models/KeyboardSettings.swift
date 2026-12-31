@@ -1,5 +1,32 @@
 import Foundation
 
+public enum AutocorrectIntensity: String, Codable, CaseIterable, Identifiable, Sendable {
+    case off
+    case light
+    case balanced
+    case aggressive
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .light: return "Light"
+        case .balanced: return "Balanced"
+        case .aggressive: return "Aggressive"
+        }
+    }
+
+    public var description: String {
+        switch self {
+        case .off: return "No automatic corrections. Suggestions still appear."
+        case .light: return "Fixes contractions and obvious 1-key typos only."
+        case .balanced: return "Standard QWERTY-weighted SymSpell autocorrect."
+        case .aggressive: return "Fixes 1–2 edit typos, transpositions, and favors common words."
+        }
+    }
+}
+
 public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var topBarMode: TopBarDisplayMode = .hybrid
     public var leftPinnedActions: [TopBarAction] = [.clipboard]
@@ -11,11 +38,17 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var enableKeyPopups: Bool = true
     public var autoCapitalize: Bool = true
     public var enableAutocorrect: Bool = true
+    public var autocorrectIntensity: AutocorrectIntensity = .balanced
     public var doubleSpacePeriod: Bool = true
     public var autoCaptureClipboard: Bool = false
     public var useNativeGlassEffect: Bool = true
     public var maxClipboardItems: Int = 50
     public var sheetCornerRadius: Double = 34.0
+
+    /// Effective autocorrect intensity, honoring legacy `enableAutocorrect == false`.
+    public var effectiveAutocorrectIntensity: AutocorrectIntensity {
+        enableAutocorrect ? autocorrectIntensity : .off
+    }
 
     /// Combined list used in full Shortcuts mode.
     public var allPinnedActions: [TopBarAction] {
@@ -42,6 +75,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         enableKeyPopups = try values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups) ?? enableKeyPopups
         autoCapitalize = try values.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? autoCapitalize
         enableAutocorrect = try values.decodeIfPresent(Bool.self, forKey: .enableAutocorrect) ?? enableAutocorrect
+        autocorrectIntensity = try values.decodeIfPresent(AutocorrectIntensity.self, forKey: .autocorrectIntensity) ?? (enableAutocorrect ? .balanced : .off)
         doubleSpacePeriod = try values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod) ?? doubleSpacePeriod
         autoCaptureClipboard = try values.decodeIfPresent(Bool.self, forKey: .autoCaptureClipboard) ?? autoCaptureClipboard
         useNativeGlassEffect = try values.decodeIfPresent(Bool.self, forKey: .useNativeGlassEffect) ?? useNativeGlassEffect

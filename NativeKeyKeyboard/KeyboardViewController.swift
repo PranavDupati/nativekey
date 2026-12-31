@@ -132,6 +132,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var floatingDragHandle = UIView()
     private var floatingOffsetX: CGFloat = 0
     private var keyViews: [KeyboardGlassKeyView] = []
+    private var cachedKeyRects: [CGRect] = []
     private var keyCentersByChar: [Character: CGPoint] = [:]
     private var averageLetterKeyWidth: CGFloat = 34
     private var rowContainers: [UIView] = []
@@ -166,10 +167,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         setupDrawers()
         setupCallout()
 
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: KeyboardViewController, _) in
-            self.applyTheme()
-            self.refreshKeyColorsAndLabels()
-            self.refreshTopBar()
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: KeyboardViewController, _) in
+            controller.applyTheme()
+            controller.refreshKeyColorsAndLabels()
+            controller.refreshTopBar()
+        }
+
+        // Pre-warm compact SymSpell autocorrect engine off the main thread so the first keystroke never hitches.
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = AutocorrectEngine.shared
         }
 
         applyHeightConstraint()
@@ -224,9 +230,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         super.didReceiveMemoryWarning()
         dismissAlternatives()
         swipeTrailLayer.path = nil
-        if drawerMode == .none {
-            clipboardStore.reload()
-        }
+        swipeTrailLayer.opacity = 0
+        keyCalloutView.isHidden = true
     }
 
     override func viewDidLayoutSubviews() {
@@ -246,6 +251,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let rimPath = UIBezierPath(roundedRect: sheetContainer.bounds.insetBy(dx: 0.5, dy: 0.5), cornerRadius: cornerRadius)
             sheetRimLayer.path = rimPath.cgPath
             sheetRimLayer.frame = sheetContainer.bounds
+            let maxOffset = max(0, (view.bounds.width - 332) / 2 - 12)
+            let clamped = max(-maxOffset, min(maxOffset, floatingOffsetX))
+            if clamped != floatingOffsetX || floatingCenterXConstraint?.constant != clamped {
+                floatingOffsetX = clamped
+                floatingCenterXConstraint?.constant = clamped
+            }
         } else {
             sheetRimLayer.path = nil
         }
@@ -529,6 +540,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 items: clipboardStore.items,
                 isDark: dark,
                 hasFullAccess: hasFullAccess,
+                autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                 statusMessage: clipboardStatusMessage
             )
         }
@@ -577,6 +589,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         rowContainers.forEach { $0.removeFromSuperview() }
         rowContainers.removeAll()
         keyViews.removeAll()
+        cachedKeyRects.removeAll()
 
         let rows = currentRowsData()
         for row in rows {
@@ -702,30 +715,70 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if letterCount > 0 {
             averageLetterKeyWidth = letterWidthSum / letterCount
         }
+
+        // Build GAPLESS ergonomic hit rects covering 100% of keysSurface with zero dead zones:
+        // - Horizontal gaps are split 50/50 between neighbors; edge keys extend flush to 0 / bounds.width
+        // - Vertical gaps are split 50/50 between rows; top row extends to 0, bottom row extends to bounds.height
+        cachedKeyRects.removeAll(keepingCapacity: true)
+        cachedKeyRects.reserveCapacity(keyViews.count)
+        let rowCountLocal = rowContainers.count
+        for (rowIdx, rowView) in rowContainers.enumerated() {
+            let rowKeys = rowView.subviews.compactMap { $0 as? KeyboardGlassKeyView }
+            guard !rowKeys.isEmpty else { continue }
+
+            let hitMinY: CGFloat
+            if rowIdx == 0 {
+                hitMinY = 0
+            } else {
+                hitMinY = (rowContainers[rowIdx - 1].frame.maxY + rowView.frame.minY) * 0.5
+            }
+            let hitMaxY: CGFloat
+            if rowIdx == rowCountLocal - 1 {
+                hitMaxY = bounds.height
+            } else {
+                hitMaxY = (rowView.frame.maxY + rowContainers[rowIdx + 1].frame.minY) * 0.5
+            }
+
+            for (idx, keyView) in rowKeys.enumerated() {
+                let frame = keyView.frame
+                let hitMinX: CGFloat = (idx == 0) ? 0 : (rowKeys[idx - 1].frame.maxX + frame.minX) * 0.5
+                let hitMaxX: CGFloat = (idx == rowKeys.count - 1) ? bounds.width : (frame.maxX + rowKeys[idx + 1].frame.minX) * 0.5
+                cachedKeyRects.append(CGRect(
+                    x: hitMinX,
+                    y: hitMinY,
+                    width: max(1, hitMaxX - hitMinX),
+                    height: max(1, hitMaxY - hitMinY)
+                ))
+            }
+        }
     }
 
-    // MARK: - Nearest-Key Voronoi Hit Testing
+    // MARK: - Gapless Ergonomic Hit Testing
     private func nearestKey(to point: CGPoint) -> KeyboardGlassKeyView? {
-        guard !keyViews.isEmpty else { return nil }
-        // First check exact hit for zero overhead.
-        for keyView in keyViews {
-            let rect = keyView.convert(keyView.bounds, to: keysSurface)
-            if rect.contains(point) { return keyView }
+        guard !keyViews.isEmpty, cachedKeyRects.count == keyViews.count else { return nil }
+        let clampedX = max(0, min(keysSurface.bounds.width - 0.5, point.x))
+        let clampedY = max(0, min(keysSurface.bounds.height - 0.5, point.y))
+        let clamped = CGPoint(x: clampedX, y: clampedY)
+
+        // Exact hit over gapless row cells (covers 100% of keyboard surface, zero dead margins!).
+        for idx in 0..<cachedKeyRects.count where cachedKeyRects[idx].contains(clamped) {
+            return keyViews[idx]
         }
-        // Fallback: closest key center (eliminates dead gaps between keys completely!).
-        var best: KeyboardGlassKeyView?
+
+        // Fallback safety net: nearest cell edge.
+        var bestIdx = 0
         var bestDist = CGFloat.greatestFiniteMagnitude
-        for keyView in keyViews {
-            let rect = keyView.convert(keyView.bounds, to: keysSurface)
-            let dx = max(rect.minX - point.x, 0, point.x - rect.maxX)
-            let dy = max(rect.minY - point.y, 0, point.y - rect.maxY)
+        for idx in 0..<cachedKeyRects.count {
+            let rect = cachedKeyRects[idx]
+            let dx = max(rect.minX - clampedX, 0, clampedX - rect.maxX)
+            let dy = max(rect.minY - clampedY, 0, clampedY - rect.maxY)
             let dist = dx * dx + dy * dy
             if dist < bestDist {
                 bestDist = dist
-                best = keyView
+                bestIdx = idx
             }
         }
-        return best
+        return keyViews[bestIdx]
     }
 
     // MARK: - Unified Multi-Touch Responder
@@ -736,15 +789,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let point = touch.location(in: keysSurface)
             guard let key = nearestKey(to: point) else { continue }
 
-            // True two-thumb rollover: if another finger is still pending on a character key,
-            // immediately commit it BEFORE pressing the new key so typing order is always exact!
+            // True two-thumb rollover: commit any pending character/punctuation key BEFORE pressing
+            // the new key so rapid typing order (e.g. "hi, " or "th ") is always preserved!
             for existing in activeSessions.values where existing.mode == .pending && !existing.committed {
-                if case .character = existing.initialKey.spec.kind {
+                switch existing.initialKey.spec.kind {
+                case .character, .comma, .period:
                     commitTap(for: existing)
                     existing.committed = true
                     existing.currentKey.setPressed(false)
                     // A second thumb may hit Space before the first touch ends.
                     refreshSuggestions()
+                default:
+                    break
                 }
             }
 
@@ -810,15 +866,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
             // Check DOWN-FLICK for quick numbers/symbols (works on BOTH iPhone & iPad!).
+            // Tuned threshold prevents accidental flicks during fast downward thumb taps.
             if session.mode == .pending || session.mode == .flick {
-                if let _ = session.initialKey.spec.flickLabel,
-                   dy > 10 && dy > abs(dx) * 1.1 {
+                if session.initialKey.spec.flickLabel != nil,
+                   dy > 14 && dy > abs(dx) * 1.35 {
                     session.mode = .flick
                     if longPressOwner == id { cancelLongPress() }
                     hideCallout()
-                    let progress = max(0, min(1, dy / 24.0))
+                    let progress = max(0, min(1, (dy - 6) / 22.0))
                     session.initialKey.setFlickProgress(progress)
-                    if dy > 18 && !session.flickTriggered {
+                    if dy > 22 && !session.flickTriggered {
                         session.flickTriggered = true
                         if settings.enableHaptics {
                             flickHapticGenerator.impactOccurred(intensity: 0.65)
@@ -828,28 +885,43 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 }
             }
 
-            // Check SWIPE TYPING (letters page only, moving sideways across keys!).
+            // Check SWIPE TYPING (letters page only — requires traveling clearly past 1 key width
+            // into another key so fast diagonal thumb taps are NEVER dropped as aborted swipes!).
+            let swipeStartThreshold = max(40.0, averageLetterKeyWidth * 1.12)
             if currentPage == .letters,
-               case .character = session.initialKey.spec.kind,
-               (session.mode == .swipe || (session.mode == .pending && totalDist > 24 && abs(dx) >= dy * 0.7)) {
-                if session.mode != .swipe {
-                    session.mode = .swipe
-                    if longPressOwner == id { cancelLongPress() }
-                    hideCallout()
-                    session.initialKey.setPressed(false)
+               case .character = session.initialKey.spec.kind {
+                let hoveredKey = nearestKey(to: point)
+                let crossedOtherKey = (hoveredKey != nil && hoveredKey !== session.initialKey)
+                if session.mode == .swipe || (session.mode == .pending && totalDist > swipeStartThreshold && crossedOtherKey) {
+                    if session.mode != .swipe {
+                        session.mode = .swipe
+                        if longPressOwner == id { cancelLongPress() }
+                        hideCallout()
+                        session.initialKey.setPressed(false)
+                    }
+                    session.points.append(point)
+                    renderSwipeTrail(points: session.points)
+                    continue
                 }
-                session.points.append(point)
-                renderSwipeTrail(points: session.points)
-                continue
-            }
 
-            // Small slide while still tapping — follow nearest key for preview accuracy.
-            if session.mode == .pending, totalDist < 24, let hovered = nearestKey(to: point), hovered !== session.currentKey {
-                if case .character = hovered.spec.kind {
-                    session.currentKey.setPressed(false)
-                    session.currentKey = hovered
-                    hovered.setPressed(true)
-                    showCallout(for: hovered, showFlickHint: hovered.spec.flickLabel)
+                // Small slide while still tapping — follow hovered key with slight interior hysteresis
+                // so touching near a border doesn't jitter between neighboring letters.
+                if session.mode == .pending,
+                   let hovered = hoveredKey,
+                   hovered !== session.currentKey,
+                   let idx = keyViews.firstIndex(where: { $0 === hovered }) {
+                    switch hovered.spec.kind {
+                    case .character, .comma, .period:
+                        let innerRect = cachedKeyRects[idx].insetBy(dx: 4, dy: 4)
+                        if innerRect.contains(point) {
+                            session.currentKey.setPressed(false)
+                            session.currentKey = hovered
+                            hovered.setPressed(true)
+                            showCallout(for: hovered, showFlickHint: hovered.spec.flickLabel)
+                        }
+                    default:
+                        break
+                    }
                 }
             }
         }
@@ -858,6 +930,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func surfaceTouchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         hideCallout()
 
+        var didMutate = false
         for touch in touches {
             let id = ObjectIdentifier(touch)
             guard let session = activeSessions.removeValue(forKey: id) else { continue }
@@ -866,7 +939,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             session.initialKey.setPressed(false)
             session.initialKey.setFlickProgress(0)
 
-            if session.committed { continue }
+            if session.committed {
+                didMutate = true
+                continue
+            }
 
             switch session.mode {
             case .backspaceRepeat:
@@ -881,22 +957,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 } else {
                     commitTap(for: session)
                 }
+                didMutate = true
 
             case .swipe:
                 session.points.append(touch.location(in: keysSurface))
                 fadeOutSwipeTrail()
                 finishSwipeGesture(points: session.points)
+                didMutate = true
 
             case .pending:
                 commitTap(for: session)
+                didMutate = true
             }
         }
 
         if activeSessions.isEmpty {
             stopBackspaceRepeat()
         }
-        refreshSuggestions()
-        refreshTopBar()
+        if didMutate {
+            refreshSuggestions()
+            refreshTopBar()
+        }
     }
 
     private func surfaceTouchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -968,7 +1049,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     /// Replaces the currently typed word with `pendingAutocorrect.corrected` and appends `trailing`.
     /// Returns `true` if a correction was applied so Backspace can revert it in one tap!
     private func applyPendingAutocorrect(trailing: String) -> Bool {
-        guard settings.enableAutocorrect,
+        guard settings.effectiveAutocorrectIntensity != .off,
               let suggestionContext, suggestionContext == editContext,
               let pending = pendingAutocorrect,
               let before = textDocumentProxy.documentContextBeforeInput else {
@@ -1222,12 +1303,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let before = textDocumentProxy.documentContextBeforeInput
         var suggestions = suggestionEngine.suggestions(for: before, maxCount: count)
 
-        if settings.enableAutocorrect, let context, context == typedWordContext,
+        let autoIntensity = settings.effectiveAutocorrectIntensity
+        if autoIntensity != .off, let context, context == typedWordContext,
            textDocumentProxy.autocorrectionType != .no,
            textDocumentProxy.documentContextAfterInput?.first?.isLetter != true,
            let before, let currentWord = AutocorrectEngine.candidate(in: before) {
             if autocorrectEngine == nil { autocorrectEngine = .shared }
-            if let fix = autocorrectEngine?.correction(for: currentWord) {
+            if let fix = autocorrectEngine?.correction(for: currentWord, intensity: autoIntensity) {
                 pendingAutocorrect = (original: currentWord, corrected: fix)
                 let quotedLiteral = "“\(currentWord)”"
                 var rebuilt: [String] = [quotedLiteral, fix]
@@ -1441,6 +1523,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 items: clipboardStore.items,
                 isDark: isDarkTheme,
                 hasFullAccess: hasFullAccess,
+                autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                 statusMessage: clipboardStatusMessage
             )
         } else if drawerMode == .emoji {
@@ -1465,6 +1548,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     items: clipboardStore.items,
                     isDark: isDarkTheme,
                     hasFullAccess: false,
+                    autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                     statusMessage: clipboardStatusMessage
                 )
             }
@@ -1485,6 +1569,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 items: clipboardStore.items,
                 isDark: isDarkTheme,
                 hasFullAccess: hasFullAccess,
+                autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                 statusMessage: clipboardStatusMessage
             )
         }
@@ -1585,17 +1670,39 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     func clipboardDrawerDidTogglePin(_ item: ClipboardItem) {
         clipboardStore.togglePin(item)
-        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: nil)
+        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, autocorrectIntensity: settings.effectiveAutocorrectIntensity, statusMessage: nil)
     }
 
     func clipboardDrawerDidDelete(_ item: ClipboardItem) {
         clipboardStore.delete(item)
-        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: nil)
+        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, autocorrectIntensity: settings.effectiveAutocorrectIntensity, statusMessage: nil)
     }
 
     func clipboardDrawerDidRequestClearUnpinned() {
         clipboardStore.clearUnpinned()
-        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: "Cleared unpinned clips.")
+        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, autocorrectIntensity: settings.effectiveAutocorrectIntensity, statusMessage: "Cleared unpinned clips.")
+    }
+
+    func clipboardDrawerDidCycleAutocorrectIntensity() {
+        let all = AutocorrectIntensity.allCases
+        let current = settings.effectiveAutocorrectIntensity
+        let idx = all.firstIndex(of: current) ?? 0
+        let next = all[(idx + 1) % all.count]
+        settings.autocorrectIntensity = next
+        settings.enableAutocorrect = (next != .off)
+        SharedStore.shared.saveSettings(settings)
+        if settings.enableHaptics {
+            impactGenerator.impactOccurred(intensity: 0.40)
+        }
+        clipboardDrawer.update(
+            items: clipboardStore.items,
+            isDark: isDarkTheme,
+            hasFullAccess: hasFullAccess,
+            autocorrectIntensity: next,
+            statusMessage: next.description
+        )
+        refreshSuggestions()
+        refreshTopBar()
     }
 
     func clipboardDrawerDidClose() {

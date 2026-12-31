@@ -27,7 +27,7 @@ A free, open-source, **100% offline** custom keyboard for **iOS 26/27** and **iP
 4. Open `NativeKey.xcodeproj`, select **`NativeKey`** (iPhone/iPad) or **`NativeKeyLiveDemo`** (Mac), and press **Run (`⌘R`)**.
 5. On iPhone/iPad: *Settings → General → Keyboard → Keyboards → Add New Keyboard… → nativekey* (optionally toggle **Allow Full Access** to enable cross-app clipboard reading).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md), [PRIVACY.md](PRIVACY.md), and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for guidelines, offline guarantees, and open-source credits.
+See [CONTRIBUTING.md](CONTRIBUTING.md), [PRIVACY.md](PRIVACY.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and [TODO.md](TODO.md) for guidelines, offline guarantees, open-source credits, and upcoming work.
 
 ## Credits
 - **Autocorrect algorithm & English frequency dictionary**: [SymSpell](https://github.com/wolfgarbe/SymSpell) by **Wolf Garbe** (MIT License) — top 25,000 English frequency entries bundled offline as `Shared/Resources/symspell_en_25k.txt`.

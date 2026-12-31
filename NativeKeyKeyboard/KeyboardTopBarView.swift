@@ -27,7 +27,8 @@ final class KeyboardTopBarView: UIView {
     private let stackView = UIStackView()
     private var lastSignature: LayoutSignature?
     private var predictionButtons: [UIButton] = []
-    private var actionButtons: [(action: TopBarAction, button: UIButton)] = []
+    private var lastHighlightedSuggestionIndex: Int?
+    private var actionButtons: [(action: TopBarAction, button: UIButton, lastHighlighted: Bool, lastDisabled: Bool)] = []
     private var currentSuggestions: [String] = ["I", "The", "I'm"]
     private var isDarkTheme: Bool = true
 
@@ -90,43 +91,60 @@ final class KeyboardTopBarView: UIView {
 
         if sig != lastSignature {
             lastSignature = sig
+            lastHighlightedSuggestionIndex = nil
             rebuild(sig: sig)
         }
 
-        // Fast in-place updates — ZERO view teardown on typing!
+        // Fast in-place updates — ZERO view teardown and skip unchanged style assignments on typing!
+        let highlightChanged = (highlightedSuggestionIndex != lastHighlightedSuggestionIndex)
+        lastHighlightedSuggestionIndex = highlightedSuggestionIndex
+
         for (idx, button) in predictionButtons.enumerated() {
             let word = idx < currentSuggestions.count ? currentSuggestions[idx] : ""
             if button.currentTitle != word {
                 button.setTitle(word, for: .normal)
             }
             // Keep equal-width slots in the stack even when only one word matches.
-            button.isEnabled = !word.isEmpty
-            button.isAccessibilityElement = !word.isEmpty
+            let shouldEnable = !word.isEmpty
+            if button.isEnabled != shouldEnable {
+                button.isEnabled = shouldEnable
+            }
+            if button.isAccessibilityElement != shouldEnable {
+                button.isAccessibilityElement = shouldEnable
+            }
 
-            let isHighlightedWord = (highlightedSuggestionIndex == idx)
-            if isHighlightedWord {
-                button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
-                button.setTitleColor(isDark ? .white : .systemBlue, for: .normal)
-                button.backgroundColor = isDark
-                    ? UIColor.white.withAlphaComponent(0.18)
-                    : UIColor.systemBlue.withAlphaComponent(0.14)
-                button.layer.cornerRadius = 9
-                button.layer.cornerCurve = .continuous
-            } else {
-                button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
-                button.setTitleColor(
-                    isDark ? UIColor.white.withAlphaComponent(0.76) : UIColor.black.withAlphaComponent(0.78),
-                    for: .normal
-                )
-                button.backgroundColor = .clear
+            if highlightChanged {
+                let isHighlightedWord = (highlightedSuggestionIndex == idx)
+                if isHighlightedWord {
+                    button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
+                    button.setTitleColor(isDark ? .white : .systemBlue, for: .normal)
+                    button.backgroundColor = isDark
+                        ? UIColor.white.withAlphaComponent(0.18)
+                        : UIColor.systemBlue.withAlphaComponent(0.14)
+                    button.layer.cornerRadius = 9
+                    button.layer.cornerCurve = .continuous
+                } else {
+                    button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
+                    button.setTitleColor(
+                        isDark ? UIColor.white.withAlphaComponent(0.76) : UIColor.black.withAlphaComponent(0.78),
+                        for: .normal
+                    )
+                    button.backgroundColor = .clear
+                }
             }
         }
 
-        for entry in actionButtons {
-            let action = entry.action
-            let button = entry.button
+        for idx in actionButtons.indices {
+            let action = actionButtons[idx].action
+            let button = actionButtons[idx].button
             let isHighlighted = (action == .clipboard && isClipboardActive) || (action == .emoji && isEmojiActive)
             let isDisabled = (action == .undo && !canUndo) || (action == .redo && !canRedo)
+
+            guard isHighlighted != actionButtons[idx].lastHighlighted || isDisabled != actionButtons[idx].lastDisabled else {
+                continue
+            }
+            actionButtons[idx].lastHighlighted = isHighlighted
+            actionButtons[idx].lastDisabled = isDisabled
 
             if button.isEnabled == isDisabled {
                 button.isEnabled = !isDisabled
@@ -291,7 +309,7 @@ final class KeyboardTopBarView: UIView {
             self?.delegate?.topBarDidTapAction(action)
         }, for: .touchUpInside)
 
-        actionButtons.append((action: action, button: button))
+        actionButtons.append((action: action, button: button, lastHighlighted: false, lastDisabled: false))
         return button
     }
 

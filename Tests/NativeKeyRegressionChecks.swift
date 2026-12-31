@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 
 // Run with Tests/run.sh from a Swift 6 toolchain.
 @main

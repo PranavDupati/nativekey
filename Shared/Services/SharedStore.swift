@@ -11,6 +11,8 @@ public final class SharedStore: @unchecked Sendable {
 
     private let settingsKey = "nativekey.settings.v1"
     private let clipboardKey = "nativekey.clipboard.v1"
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
 
     public let userDefaults: UserDefaults
     public let isUsingAppGroup: Bool
@@ -30,28 +32,28 @@ public final class SharedStore: @unchecked Sendable {
 
     public func loadSettings() -> KeyboardSettings {
         guard let data = userDefaults.data(forKey: settingsKey),
-              let decoded = try? JSONDecoder().decode(KeyboardSettings.self, from: data) else {
+              let decoded = try? decoder.decode(KeyboardSettings.self, from: data) else {
             return .default
         }
         return decoded
     }
 
     public func saveSettings(_ settings: KeyboardSettings) {
-        if let data = try? JSONEncoder().encode(settings) {
+        if let data = try? encoder.encode(settings) {
             userDefaults.set(data, forKey: settingsKey)
         }
     }
 
     public func loadClipboardItems() -> [ClipboardItem] {
         guard let data = userDefaults.data(forKey: clipboardKey),
-              let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) else {
+              let decoded = try? decoder.decode([ClipboardItem].self, from: data) else {
             return []
         }
         return decoded
     }
 
     public func saveClipboardItems(_ items: [ClipboardItem]) {
-        if let data = try? JSONEncoder().encode(items) {
+        if let data = try? encoder.encode(items) {
             userDefaults.set(data, forKey: clipboardKey)
         }
     }

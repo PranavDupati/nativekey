@@ -71,7 +71,6 @@ public final class TextHistoryTracker {
         case .replaced(let old, let new): return undo ? (new, old) : (old, new)
         }
     }
-
     public func popUndo() -> Operation? {
         guard let op = undoStack.popLast() else { return nil }
         redoStack.append(op)
