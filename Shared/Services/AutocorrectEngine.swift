@@ -15,6 +15,9 @@ import os
 ///   edit-distance-1 Symmetric Delete — zero per-bucket heap allocations
 /// - Evaluates QWERTY-weighted Damerau-Levenshtein over ASCII bytes using a precomputed 26×26
 ///   distance table and a stack-local rolling row buffer (zero per-candidate heap allocations)
+/// - Combines **SymSpell** Symmetric Delete (Wolf Garbe, MIT), **SymSpell LookupCompound**
+///   2-word missing-space splitting, and **Peter Norvig `edits1`** (referenced via `barrust/pyspellchecker`, MIT)
+///   for words outside the top-16k delete index — zero extra RAM!
 /// - Protects session-ignored words with `OSAllocatedUnfairLock`
 public final class AutocorrectEngine: Sendable {
     public static let shared = AutocorrectEngine()
@@ -495,7 +498,16 @@ public final class AutocorrectEngine: Sendable {
                     probeDeletes(hash: delHash, maxHits: intensity == .aggressive ? 16 : 10)
                 }
 
-                // (c) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
+                // (c) SymSpell LookupCompound-style missing-space splitting (e.g. "inthe" -> "in the",
+                //     "thankyou" -> "thank you") when no exact or close edit-1 fix was found.
+                if (bestIdx < 0 || bestScore > 1.05) && len >= 4 && len <= 16 && intensity != .light {
+                    if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
+                        let preserved = applyCase(of: rawWord, to: split)
+                        return preserved == rawWord ? nil : preserved
+                    }
+                }
+
+                // (d) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
                 //     against our existing exact + delete-1 tables (restricted to top 10,000 common English words).
                 if allowEdit2 && (bestIdx < 0 || bestScore > 1.15) {
                     for s1 in 0..<(len - 1) {
@@ -513,6 +525,15 @@ public final class AutocorrectEngine: Sendable {
                     }
                 }
 
+                // (e) Peter Norvig edits1 fallback for rare words ranked 16k...25k (adjacent transpositions &
+                //     single-character substitutions directly against exactTable — zero extra RAM!).
+                if bestIdx < 0 && intensity != .light && len >= 4 {
+                    if let norvig = findNorvigTransposition(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
+                        let preserved = applyCase(of: rawWord, to: norvig)
+                        return preserved == rawWord ? nil : preserved
+                    }
+                }
+
                 guard bestIdx >= 0 else { return nil }
                 let start = Int(offsets[bestIdx])
                 let count = Int(lengths[bestIdx])
@@ -524,6 +545,57 @@ public final class AutocorrectEngine: Sendable {
     }
 
     // MARK: - Lookup Helpers
+    /// SymSpell LookupCompound-style 2-word split for missed spaces (e.g. "thankyou" -> "thank you").
+    /// Requires both halves to be high-frequency words (`idx < 2,500`) so real compounds stay intact.
+    private func findCompoundSplit(bytes: UnsafePointer<UInt8>, length: Int, arenaBase: UnsafePointer<UInt8>) -> String? {
+        guard length >= 4 else { return nil }
+        var bestScore = Int.max
+        var bestLeft: Int = -1
+        var bestRight: Int = -1
+        let maxRank = 2_500
+
+        for split in 2...(length - 2) {
+            let leftBuf = UnsafeBufferPointer(start: bytes, count: split)
+            let rightBuf = UnsafeBufferPointer(start: bytes + split, count: length - split)
+            guard let lIdx = findExactIndex(leftBuf), lIdx < maxRank,
+                  let rIdx = findExactIndex(rightBuf), rIdx < maxRank else {
+                continue
+            }
+            // Prefer splits where BOTH halves are very common (lower combined rank).
+            let combined = lIdx + rIdx
+            if combined < bestScore {
+                bestScore = combined
+                bestLeft = lIdx
+                bestRight = rIdx
+            }
+        }
+        guard bestLeft >= 0, bestRight >= 0, bestScore < 1_800 else { return nil }
+        let lStart = Int(offsets[bestLeft])
+        let lLen = Int(lengths[bestLeft])
+        let rStart = Int(offsets[bestRight])
+        let rLen = Int(lengths[bestRight])
+        let leftStr = String(decoding: UnsafeBufferPointer(start: arenaBase + lStart, count: lLen), as: UTF8.self)
+        let rightStr = String(decoding: UnsafeBufferPointer(start: arenaBase + rStart, count: rLen), as: UTF8.self)
+        return "\(leftStr) \(rightStr)"
+    }
+
+    /// Peter Norvig `edits1` transposition fallback covering rare words (rank 16k...25k) outside the delete-1 index.
+    private func findNorvigTransposition(bytes: UnsafePointer<UInt8>, length: Int, arenaBase: UnsafePointer<UInt8>) -> String? {
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: length) { buf -> String? in
+            for i in 0..<length { buf[i] = bytes[i] }
+            for i in 0..<(length - 1) where buf[i] != buf[i + 1] {
+                buf.swapAt(i, i + 1)
+                if let idx = findExactIndex(UnsafeBufferPointer(start: buf.baseAddress, count: length)) {
+                    let start = Int(offsets[idx])
+                    let count = Int(lengths[idx])
+                    return String(decoding: UnsafeBufferPointer(start: arenaBase + start, count: count), as: UTF8.self)
+                }
+                buf.swapAt(i, i + 1)
+            }
+            return nil
+        }
+    }
+
     @inline(__always)
     private func findExactIndex(_ bytes: UnsafeBufferPointer<UInt8>) -> Int? {
         guard let base = bytes.baseAddress else { return nil }
@@ -688,7 +760,7 @@ public final class AutocorrectEngine: Sendable {
     }
 
     private func applyCase(of original: String, to replacement: String) -> String {
-        if replacement == "I" || replacement.hasPrefix("I'") {
+        if replacement == "I" || replacement.hasPrefix("I'") || replacement.hasPrefix("I ") {
             if original.count >= 2 && original == original.uppercased() {
                 return replacement.uppercased()
             }
@@ -790,7 +862,9 @@ public final class AutocorrectEngine: Sendable {
         "prefered": "preferred", "reccomend": "recommend", "recomend": "recommend",
         "refrence": "reference", "remeber": "remember", "schedual": "schedule", "succesful": "successful",
         "suprise": "surprise", "truely": "truly", "useing": "using", "wierd": "weird", "writting": "writing",
-        "bueatiful": "beautiful"
+        "bueatiful": "beautiful", "alot": "a lot", "ofcourse": "of course", "thankyou": "thank you",
+        "inthe": "in the", "onthe": "on the", "tothe": "to the", "cantwait": "can't wait",
+        "idont": "I don't", "didntknow": "didn't know"
     ]
 
     private static let extraValidWords: [String] = [

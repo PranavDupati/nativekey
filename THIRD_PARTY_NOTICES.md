@@ -38,6 +38,10 @@ SOFTWARE.
 - **License**: MIT License
 - **Usage**: Referenced for idiomatic Swift Symmetric Delete patterns.
 
+## Peter Norvig Spell Corrector & pyspellchecker (Reference)
+- **Author / Repository**: Peter Norvig (*How to Write a Spelling Corrector*, 2007); [`barrust/pyspellchecker`](https://github.com/barrust/pyspellchecker) (MIT License)
+- **Usage**: `edits1` transposition fallback for words ranked 16k–25k outside the SymSpell delete-1 index (`AutocorrectEngine.swift`), plus SymSpell `LookupCompound`-style 2-word missing-space splitting.
+
 ## Swipe Typing (SHARK2 & FlorisBoard Glide Typing Architecture)
 - **Algorithm**: **SHARK2** (*SHARK2: A Large Vocabulary Shorthand Writing System for Pen-based Computers*, Per-Ola Kristensson & Shumin Zhai, ACM UIST 2004).
 - **Open-source references**:

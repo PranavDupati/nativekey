@@ -99,7 +99,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var lastShiftTapTime: Date = .distantPast
     private var currentSuggestions: [String] = ["I", "The", "I'm"]
     private var autocorrectEngine: AutocorrectEngine?
-    private var typedWordContext: EditContext?
+    private var typedWordDocument: UUID?
     private var pendingAutocorrect: (original: String, corrected: String)?
     private var lastAutocorrect: (original: String, corrected: String, trailing: String)?
     // Keep only in-memory fingerprints of the host's visible context.
@@ -1063,7 +1063,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         switch key.spec.kind {
         case .character(let text):
             insertText(text)
-            typedWordContext = historyContext
+            typedWordDocument = textDocumentProxy.documentIdentifier
             if shiftState == .shifted {
                 setShiftStateInPlace(.lowercase)
             }
@@ -1108,21 +1108,34 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
     }
 
-    /// Replaces the currently typed word with `pendingAutocorrect.corrected` and appends `trailing`.
-    /// Returns `true` if a correction was applied so Backspace can revert it in one tap!
+    /// Replaces the currently typed word with its autocorrection and appends `trailing`.
+    /// Works reliably even when a host app (e.g. Spotlight, Messages) lags a frame flushing
+    /// `documentContextBeforeInput`, and records the replacement so Backspace reverts in one tap!
     private func applyPendingAutocorrect(trailing: String) -> Bool {
-        guard settings.effectiveAutocorrectIntensity != .off,
-              let suggestionContext, suggestionContext == editContext,
-              let pending = pendingAutocorrect,
-              let before = textDocumentProxy.documentContextBeforeInput else {
+        let autoIntensity = settings.effectiveAutocorrectIntensity
+        guard autoIntensity != .off,
+              textDocumentProxy.autocorrectionType != .no,
+              textDocumentProxy.documentContextAfterInput?.first?.isLetter != true else {
             return false
         }
-        let currentWord = SuggestionEngine.extractCurrentWord(from: before)
-        guard currentWord == pending.original, currentWord != pending.corrected else {
+        let docID = textDocumentProxy.documentIdentifier
+        let before = textDocumentProxy.documentContextBeforeInput ?? (shadowDocumentID == docID ? shadowBefore : "")
+        guard let currentWord = AutocorrectEngine.candidate(in: before) else {
             return false
         }
-        replaceSuffix(currentWord, with: pending.corrected + trailing)
-        lastAutocorrect = (original: pending.original, corrected: pending.corrected, trailing: trailing)
+        let fix: String?
+        if let pending = pendingAutocorrect, pending.original == currentWord {
+            fix = pending.corrected
+        } else {
+            guard typedWordDocument == docID else { return false }
+            if autocorrectEngine == nil { autocorrectEngine = .shared }
+            fix = autocorrectEngine?.correction(for: currentWord, intensity: autoIntensity)
+        }
+        guard let corrected = fix, currentWord != corrected else {
+            return false
+        }
+        replaceSuffix(currentWord, with: corrected + trailing)
+        lastAutocorrect = (original: currentWord, corrected: corrected, trailing: trailing)
         return true
     }
 
@@ -1212,7 +1225,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func clearPendingEdits() {
-        typedWordContext = nil
+        typedWordDocument = nil
         swipedWord = nil
         lastAutocorrect = nil
         pendingAutocorrect = nil
@@ -1397,10 +1410,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         var suggestions = suggestionEngine.suggestions(for: before, maxCount: count)
 
         let autoIntensity = settings.effectiveAutocorrectIntensity
-        if autoIntensity != .off, let context, context == typedWordContext,
+        let effectiveBefore = (snap.before?.isEmpty == false) ? snap.before : (shadowDocumentID == textDocumentProxy.documentIdentifier ? shadowBefore : snap.before)
+        if autoIntensity != .off,
+           typedWordDocument == textDocumentProxy.documentIdentifier,
            textDocumentProxy.autocorrectionType != .no,
            snap.after?.first?.isLetter != true,
-           let before, let currentWord = AutocorrectEngine.candidate(in: before) {
+           let effectiveBefore, let currentWord = AutocorrectEngine.candidate(in: effectiveBefore) {
             if autocorrectEngine == nil { autocorrectEngine = .shared }
             if let fix = autocorrectEngine?.correction(for: currentWord, intensity: autoIntensity) {
                 pendingAutocorrect = (original: currentWord, corrected: fix)
