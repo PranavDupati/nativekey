@@ -269,7 +269,7 @@ public enum KeyboardLayoutData {
         }
     }
 
-    private static func charKey(_ base: String, upper: Bool, includeFlick: Bool) -> KeySpec {
+    static func charKey(_ base: String, upper: Bool, includeFlick: Bool) -> KeySpec {
         let display = upper ? base.uppercased() : base
         let alts = longPressAlternatives[base.lowercased()]?.map { upper ? $0.uppercased() : $0 } ?? []
         let flick = includeFlick ? iPadFlickMap[base.lowercased()] : nil

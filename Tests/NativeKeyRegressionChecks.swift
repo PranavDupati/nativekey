@@ -4,6 +4,32 @@ import Foundation
 @main
 struct NativeKeyRegressionChecks {
     @MainActor static func main() throws {
+        for page in KeyboardPage.allCases {
+            for shift in [ShiftState.lowercase, .shifted, .capsLocked] {
+                for punctuation in [false, true] {
+                    let compact = KeyboardLayoutData.rows(for: page, shiftState: shift, showCommaAndPeriod: punctuation)
+                    let pad = KeyboardLayoutData.iPadRows(for: page, shiftState: shift, showCommaAndPeriod: punctuation)
+                    for rows in [compact, pad] {
+                        let keys = rows.flatMap { $0 }
+                        precondition(rows.count == 4 && Set(keys.map(\.id)).count == keys.count)
+                        for required in [KeyKind.returnKey, .backspace, .space] {
+                            precondition(keys.filter { $0.kind == required }.count == 1)
+                        }
+                        if page == .letters {
+                            let letters = keys.filter { $0.id.hasPrefix("char-") }
+                            precondition(letters.count == 26)
+                            for key in letters {
+                                let rebuilt = KeyboardLayoutData.charKey(key.label.lowercased(),
+                                                                        upper: shift != .lowercase,
+                                                                        includeFlick: true)
+                                precondition(rebuilt == key)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         let history = TextHistoryTracker()
         history.recordInsert("hello")
         history.recordReplacement(of: "hello", with: "help ")

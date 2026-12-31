@@ -90,12 +90,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let historyTracker = TextHistoryTracker()
 
     private var currentPage: KeyboardPage = .letters
-    private var shiftState: ShiftState = .shifted
+    private var shiftState: ShiftState = .lowercase
+    private var showingPredictions = false
     private var drawerMode: DrawerMode = .none
     private var clipboardStatusMessage: String?
     private var lastSpaceTapTime: Date = .distantPast
     private var lastShiftTapTime: Date = .distantPast
     private var currentSuggestions: [String] = ["I", "The", "I'm"]
+    private var autocorrectEngine: AutocorrectEngine?
+    private var typedWordContext: EditContext?
     private var pendingAutocorrect: (original: String, corrected: String)?
     private var lastAutocorrect: (original: String, corrected: String, trailing: String)?
     // Keep only in-memory fingerprints of the host's visible context.
@@ -115,6 +118,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var sheetGlassView: UIVisualEffectView?
     private let sheetRimLayer = CAShapeLayer()
     private let topBarView = KeyboardTopBarView()
+    private let inputModeButton = UIButton(type: .system)
     private let keysSurface = KeyboardKeysSurface()
     private let clipboardDrawer = ClipboardDrawerView()
     private let emojiDrawer = EmojiDrawerView()
@@ -171,7 +175,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         applyHeightConstraint()
         applyTheme()
         rebuildKeys()
-        updateAutoCapitalization(inPlace: true)
+        updateAutoCapitalization()
         refreshTopBar()
     }
 
@@ -182,6 +186,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             newSettings.showCommaAndPeriod != settings.showCommaAndPeriod ||
             newSettings.iPadFloatingMode != settings.iPadFloatingMode
         settings = newSettings
+        showingPredictions = false
+        inputModeButton.isHidden = !needsInputModeSwitchKey
         clipboardStore.reload()
         clipboardStatusMessage = nil
         impactGenerator.prepare()
@@ -192,7 +198,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         } else {
             refreshKeyColorsAndLabels()
         }
-        updateAutoCapitalization(inPlace: true)
+        updateAutoCapitalization()
         refreshSuggestions()
         refreshTopBar()
 
@@ -204,7 +210,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         resetEditingState()
-        AutocorrectEngine.shared.clearSessionIgnores()
+        autocorrectEngine?.clearSessionIgnores()
         cancelLongPress()
         stopBackspaceRepeat()
         hideCallout()
@@ -225,7 +231,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        if inputModeButton.isHidden == needsInputModeSwitchKey {
+            inputModeButton.isHidden = !needsInputModeSwitchKey
+        }
         if isFloatingPadMode {
+            let maxOffset = max(0, (view.bounds.width - 332) / 2 - 12)
+            if abs(floatingOffsetX) > maxOffset {
+                floatingOffsetX = min(maxOffset, max(-maxOffset, floatingOffsetX))
+                floatingCenterXConstraint?.constant = floatingOffsetX
+            }
             let cornerRadius = CGFloat(settings.sheetCornerRadius)
             sheetContainer.layer.cornerRadius = cornerRadius
             sheetGlassView?.frame = sheetContainer.bounds
@@ -247,7 +261,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
         validateHistory()
-        updateAutoCapitalization(inPlace: true)
+        updateAutoCapitalization()
         refreshSuggestions()
         updateReturnKeyAppearance()
         refreshTopBar()
@@ -308,14 +322,23 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             self.refreshSuggestions()
             self.refreshTopBar()
         }
-        sheetContainer.addSubview(topBarView)
+        // Some hosts do not supply a system globe below the extension.
+        inputModeButton.setImage(UIImage(systemName: "globe"), for: .normal)
+        inputModeButton.accessibilityLabel = "Next keyboard"
+        inputModeButton.addTarget(self, action: #selector(handleInputModeList(from:with:)), for: .allTouchEvents)
+        inputModeButton.isHidden = !needsInputModeSwitchKey
+        let buttonWidth = inputModeButton.widthAnchor.constraint(equalToConstant: 40)
+        buttonWidth.priority = .defaultHigh
+        buttonWidth.isActive = true
 
-        // Tight top anchor eliminates the blank strip above the prediction bar on iOS 27!
+        let bar = UIStackView(arrangedSubviews: [inputModeButton, topBarView])
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        sheetContainer.addSubview(bar)
         NSLayoutConstraint.activate([
-            topBarView.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 2),
-            topBarView.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
-            topBarView.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
-            topBarView.heightAnchor.constraint(equalToConstant: 40)
+            bar.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 2),
+            bar.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
+            bar.heightAnchor.constraint(equalToConstant: 40)
         ])
     }
 
@@ -471,6 +494,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func applyTheme() {
         let dark = isDarkTheme
+        inputModeButton.tintColor = dark ? .white : .black
         if isFloatingPadMode {
             sheetContainer.backgroundColor = dark
                 ? UIColor(red: 0.08, green: 0.09, blue: 0.08, alpha: 0.62)
@@ -719,6 +743,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     commitTap(for: existing)
                     existing.committed = true
                     existing.currentKey.setPressed(false)
+                    // A second thumb may hit Space before the first touch ends.
+                    refreshSuggestions()
                 }
             }
 
@@ -894,6 +920,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         switch key.spec.kind {
         case .character(let text):
             insertText(text)
+            typedWordContext = historyContext
             if shiftState == .shifted {
                 setShiftStateInPlace(.lowercase)
             }
@@ -907,9 +934,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if !applyPendingAutocorrect(trailing: ".") {
                 insertText(".")
             }
-            if settings.autoCapitalize && currentPage == .letters && shiftState == .lowercase {
-                setShiftStateInPlace(.shifted)
-            }
 
         case .space:
             handleSpaceTap()
@@ -918,7 +942,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if !applyPendingAutocorrect(trailing: "\n") {
                 insertText("\n")
             }
-            updateAutoCapitalization(inPlace: true)
+            updateAutoCapitalization()
 
         case .shift:
             let now = Date()
@@ -1028,6 +1052,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func clearPendingEdits() {
+        typedWordContext = nil
         swipedWord = nil
         lastAutocorrect = nil
         pendingAutocorrect = nil
@@ -1050,6 +1075,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func moveCursor(by offset: Int) {
         resetEditingState()
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
+        updateAutoCapitalization()
         refreshSuggestions()
         refreshTopBar()
     }
@@ -1097,6 +1123,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
         guard let edit = historyTracker.popEdit(undo: undo) else { return }
         replaceSuffix(edit.remove, with: edit.insert, recording: false)
+        updateAutoCapitalization()
     }
 
     private func handleSpaceTap() {
@@ -1109,28 +1136,26 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
            !before.hasSuffix(". "),
            !before.hasSuffix("  ") {
             replaceSuffix(" ", with: ". ")
-            if settings.autoCapitalize && currentPage == .letters {
-                setShiftStateInPlace(.shifted)
-            }
+            updateAutoCapitalization()
             return
         }
 
         if applyPendingAutocorrect(trailing: " ") {
             lastSpaceTapTime = now
-            updateAutoCapitalization(inPlace: true)
+            updateAutoCapitalization()
             return
         }
 
         insertText(" ")
         lastSpaceTapTime = now
-        updateAutoCapitalization(inPlace: true)
+        updateAutoCapitalization()
     }
 
     private func performBackspace() {
         validateHistory()
         if let auto = lastAutocorrect, historyContext != nil, historyTracker.canUndo,
            textDocumentProxy.documentContextBeforeInput?.hasSuffix(auto.corrected + auto.trailing) == true {
-            AutocorrectEngine.shared.ignoreForSession(auto.original)
+            autocorrectEngine?.ignoreForSession(auto.original)
             replayHistory(undo: true)
             return
         }
@@ -1145,7 +1170,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         } else {
             resetEditingState()
         }
-        updateAutoCapitalization(inPlace: true)
+        updateAutoCapitalization()
         refreshSuggestions()
         refreshTopBar()
     }
@@ -1175,17 +1200,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         backspaceOwner = nil
     }
 
-    private func updateAutoCapitalization(inPlace: Bool) {
-        guard settings.autoCapitalize, currentPage == .letters, shiftState != .capsLocked else { return }
+    private func updateAutoCapitalization() {
+        guard currentPage == .letters, shiftState != .capsLocked else { return }
+        let enabled = settings.autoCapitalize && textDocumentProxy.autocapitalizationType != UITextAutocapitalizationType.none
         let before = textDocumentProxy.documentContextBeforeInput ?? ""
-        let trimmed = before.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty || before.hasSuffix("\n") || before.hasSuffix(". ") || before.hasSuffix("! ") || before.hasSuffix("? ") {
-            if inPlace {
-                setShiftStateInPlace(.shifted)
-            } else {
-                shiftState = .shifted
-            }
-        }
+        let atStart = before.trimmingCharacters(in: .whitespaces).isEmpty ||
+            before.hasSuffix("\n") || before.hasSuffix(". ") || before.hasSuffix("! ") || before.hasSuffix("? ")
+        setShiftStateInPlace(enabled && atStart ? .shifted : .lowercase)
     }
 
     private func refreshSuggestions() {
@@ -1201,10 +1222,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let before = textDocumentProxy.documentContextBeforeInput
         var suggestions = suggestionEngine.suggestions(for: before, maxCount: count)
 
-        if settings.enableAutocorrect, context != nil,
+        if settings.enableAutocorrect, let context, context == typedWordContext,
            textDocumentProxy.autocorrectionType != .no,
+           textDocumentProxy.documentContextAfterInput?.first?.isLetter != true,
            let before, let currentWord = AutocorrectEngine.candidate(in: before) {
-            if let fix = AutocorrectEngine.shared.correction(for: currentWord) {
+            if autocorrectEngine == nil { autocorrectEngine = .shared }
+            if let fix = autocorrectEngine?.correction(for: currentWord) {
                 pendingAutocorrect = (original: currentWord, corrected: fix)
                 let quotedLiteral = "“\(currentWord)”"
                 var rebuilt: [String] = [quotedLiteral, fix]
@@ -1224,6 +1247,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func refreshTopBar() {
         topBarView.update(
             mode: settings.topBarMode,
+            showingPredictions: showingPredictions,
             leftActions: settings.leftPinnedActions,
             rightActions: settings.rightPinnedActions,
             suggestions: currentSuggestions,
@@ -1482,11 +1506,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let old = swipedWord ?? SuggestionEngine.extractCurrentWord(from: before)
         if let pending = pendingAutocorrect, old == pending.original,
            suggestion == "“\(pending.original)”" {
-            AutocorrectEngine.shared.ignoreForSession(old)
+            autocorrectEngine?.ignoreForSession(old)
             insertText(" ")
         } else {
             replaceSuffix(old, with: suggestion + " ")
         }
+        updateAutoCapitalization()
     }
 
     func topBarDidTapAction(_ action: TopBarAction) {
@@ -1539,8 +1564,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .emoji:
             toggleDrawer(.emoji)
         case .predictions:
-            settings.topBarMode = settings.topBarMode == .predictions ? .hybrid : .predictions
-            SharedStore.shared.saveSettings(settings)
+            showingPredictions.toggle()
             refreshTopBar()
         case .dismiss:
             dismissKeyboard()

@@ -8,7 +8,7 @@ A free, open-source, **100% offline** custom keyboard for **iOS 26/27** and **iP
 - **Pull-down key flicks on BOTH iPhone & iPad**: Quickly flick down on any key to insert numbers & symbols (`Q→1..P→0`, `A→@..L→"`, `Z→%..M→:`, `,→!`, `.→?`).
 - **Built-in offline swipe typing**: Smooth glowing trail ribbon + on-device geometric path matching against a curated English lexicon (zero network calls).
 - **Multi-touch typing engine**: True two-thumb rollover, nearest-key Voronoi hit-testing, zero-rebuild Shift/Auto-Cap, and key preview callouts for all keys.
-- **Customizable top bar (Left & Right sides)**: Switch between **Predictions**, **Hybrid Bar**, and **Pinned Shortcuts** (`Clipboard`, `Undo`, `Redo`, `Paste`, `Copy`, `Select All`, `Cursor Left/Right`, `Emoji`, `Suggestions`, `Hide`).
+- **Customizable top bar (Left & Right sides)**: Switch between **Predictions**, **Hybrid Bar**, and **Pinned Shortcuts** (`Clipboard`, `Undo`, `Redo`, `Paste`, `Copy`, `Jump Back`, `Cursor Left/Right`, `Emoji`, `Suggestions`, `Hide`).
 - **Local Clipboard History**: Pin favorites, deduplicate, delete, clear unpinned, and tap to insert — strictly on-device.
 - **iPadOS optimizations**: Edge-to-edge Portrait & Landscape layouts, 5 word suggestions, wide Return/Search key, double Shift, Dismiss key, plus an in-extension draggable compact floating card mode.
 - **macOS Live Demo (`NativeKeyLiveDemo`)**: App-sandboxed, zero-network SwiftUI preview window for quick iteration across iPhone, iPad Portrait/Landscape, and Floating layouts.

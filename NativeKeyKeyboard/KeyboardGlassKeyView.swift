@@ -135,20 +135,12 @@ final class KeyboardGlassKeyView: UIView {
         self.isDarkTheme = isDark
         switch spec.kind {
         case .character(let text):
-            let updated = (shiftState == .lowercase) ? text.lowercased() : text.uppercased()
-            spec = KeySpec(
-                id: spec.id,
-                kind: .character(updated),
-                label: updated,
-                flickLabel: spec.flickLabel,
-                systemImage: spec.systemImage,
-                widthWeight: spec.widthWeight,
-                alternatives: spec.alternatives.map { shiftState == .lowercase ? $0.lowercased() : $0.uppercased() },
-                isAccent: spec.isAccent,
-                isSecondary: spec.isSecondary
-            )
-            titleLabel.text = updated
-            accessibilityLabel = updated
+            // Rebuild from the base letter. Uppercasing ß produces SS, which
+            // cannot be converted back to the original alternate by lowercasing.
+            spec = KeyboardLayoutData.charKey(text.lowercased(), upper: shiftState != .lowercase,
+                                              includeFlick: spec.flickLabel != nil)
+            titleLabel.text = spec.label
+            accessibilityLabel = spec.label
         case .shift:
             isActiveModifier = (shiftState != .lowercase)
             let symbolName: String

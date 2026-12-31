@@ -15,6 +15,7 @@ final class KeyboardTopBarView: UIView {
 
     private struct LayoutSignature: Equatable {
         let mode: TopBarDisplayMode
+        let showingPredictions: Bool
         let leftActions: [TopBarAction]
         let rightActions: [TopBarAction]
         let maxSuggestions: Int
@@ -58,6 +59,7 @@ final class KeyboardTopBarView: UIView {
 
     func update(
         mode: TopBarDisplayMode,
+        showingPredictions: Bool,
         leftActions: [TopBarAction],
         rightActions: [TopBarAction],
         suggestions: [String],
@@ -77,6 +79,7 @@ final class KeyboardTopBarView: UIView {
 
         let sig = LayoutSignature(
             mode: mode,
+            showingPredictions: showingPredictions,
             leftActions: leftActions,
             rightActions: rightActions,
             maxSuggestions: maxSuggestions,
@@ -154,9 +157,15 @@ final class KeyboardTopBarView: UIView {
         predictionButtons.removeAll()
         actionButtons.removeAll()
 
-        switch sig.mode {
+        switch sig.showingPredictions ? TopBarDisplayMode.predictions : sig.mode {
         case .predictions:
             stackView.addArrangedSubview(makePredictionStack(count: sig.maxSuggestions))
+            if sig.showingPredictions {
+                stackView.addArrangedSubview(makeDivider())
+                let back = makeActionGroup([.predictions])
+                actionButtons.last?.button.accessibilityLabel = "Return to shortcuts"
+                stackView.addArrangedSubview(back)
+            }
             if sig.showFloatToggle {
                 stackView.addArrangedSubview(makeDivider())
                 stackView.addArrangedSubview(makeFloatToggleButton(isFloating: sig.isFloating))

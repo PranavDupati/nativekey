@@ -17,6 +17,7 @@ public struct NativeKeyPreviewKeyboard: View {
 
     @State private var currentPage: KeyboardPage = .letters
     @State private var shiftState: ShiftState = .shifted
+    @State private var showingPredictions = false
     @State private var showClipboardDrawer = false
     @State private var showEmojiDrawer = false
     @State private var selectedEmojiCategory = 0
@@ -178,9 +179,14 @@ public struct NativeKeyPreviewKeyboard: View {
     // MARK: - Top Bar
     private var topBar: some View {
         HStack(spacing: 0) {
-            switch settings.topBarMode {
+            switch showingPredictions ? TopBarDisplayMode.predictions : settings.topBarMode {
             case .predictions:
                 predictionSlots(currentSuggestions)
+                if showingPredictions {
+                    topBarDivider
+                    actionButton(.predictions, width: 32)
+                        .accessibilityLabel("Return to shortcuts")
+                }
 
             case .shortcuts:
                 let combined = settings.allPinnedActions
@@ -469,9 +475,12 @@ public struct NativeKeyPreviewKeyboard: View {
                     .foregroundStyle(isDark ? .white : .primary)
                 Spacer()
                 Button {
-                    let sample = text.isEmpty ? "Copied snippet \(Int.random(in: 100...999))" : text
-                    clipboardStore.add(sample, sourceNote: "Demo")
-                    showToast("Saved to local clipboard history")
+                    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                        showToast("No text to save")
+                        return
+                    }
+                    let saved = clipboardStore.add(text, sourceNote: "Demo")
+                    showToast(saved ? "Saved to local clipboard history" : "Clipboard history full")
                 } label: {
                     Text("Save Current")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -712,14 +721,14 @@ public struct NativeKeyPreviewKeyboard: View {
                 showToast(saved ? "Copied to clipboard history" : "Clipboard history full")
             }
         case .selectAll:
-            showToast("Jump-to-start active in live extension")
+            showToast("Jump Back moves the cursor in the iOS keyboard")
         case .cursorLeft, .cursorRight:
             showToast("Cursor scrubbing ready on real iOS")
         case .emoji:
             showClipboardDrawer = false
             showEmojiDrawer.toggle()
         case .predictions:
-            settings.topBarMode = settings.topBarMode == .predictions ? .hybrid : .predictions
+            showingPredictions.toggle()
         case .dismiss:
             showClipboardDrawer = false
             showEmojiDrawer = false

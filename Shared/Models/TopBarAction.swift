@@ -7,6 +7,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
     case redo
     case paste
     case copy
+    // Preserve the stored identifier used by earlier versions.
     case selectAll
     case cursorLeft
     case cursorRight
@@ -23,7 +24,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .redo: return "Redo"
         case .paste: return "Paste"
         case .copy: return "Copy"
-        case .selectAll: return "Select All"
+        case .selectAll: return "Jump Back"
         case .cursorLeft: return "Cursor Left"
         case .cursorRight: return "Cursor Right"
         case .emoji: return "Emoji"
@@ -39,7 +40,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .redo: return "Redo"
         case .paste: return "Paste"
         case .copy: return "Copy"
-        case .selectAll: return "All"
+        case .selectAll: return "Back"
         case .cursorLeft: return "Left"
         case .cursorRight: return "Right"
         case .emoji: return "Emoji"
@@ -55,7 +56,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .redo: return "arrow.uturn.forward"
         case .paste: return "clipboard"
         case .copy: return "doc.on.doc"
-        case .selectAll: return "selection.pin.in.out"
+        case .selectAll: return "arrow.backward.to.line"
         case .cursorLeft: return "chevron.left"
         case .cursorRight: return "chevron.right"
         case .emoji: return "face.smiling"
@@ -71,7 +72,7 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         case .redo: return "Reapply the last undone edit"
         case .paste: return "Insert current clipboard text"
         case .copy: return "Copy selected text into history"
-        case .selectAll: return "Select word or document context"
+        case .selectAll: return "Move to the start of the text available before the cursor"
         case .cursorLeft: return "Move cursor one character left"
         case .cursorRight: return "Move cursor one character right"
         case .emoji: return "Toggle the built-in emoji drawer"
