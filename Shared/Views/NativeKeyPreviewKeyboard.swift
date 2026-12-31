@@ -84,8 +84,9 @@ public struct NativeKeyPreviewKeyboard: View {
     }
 
     private var totalHeight: CGFloat {
-        if isFloatingCard { return 296 }
-        return isIPadLayout ? 292 : 270
+        let barDelta: CGFloat = settings.showTopBar ? 0 : 48
+        if isFloatingCard { return 296 - barDelta }
+        return (isIPadLayout ? 292 : 270) - barDelta
     }
 
     private var keysHeight: CGFloat {
@@ -99,9 +100,13 @@ public struct NativeKeyPreviewKeyboard: View {
             }
 
             VStack(spacing: 0) {
-                topBar
-                    .frame(height: 44)
-                    .padding(.top, 6)
+                if settings.showTopBar {
+                    topBar
+                        .frame(height: 44)
+                        .padding(.top, 6)
+                } else {
+                    Spacer().frame(height: 6)
+                }
 
                 if showClipboardDrawer {
                     clipboardDrawerView

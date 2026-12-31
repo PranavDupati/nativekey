@@ -145,6 +145,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let swipeTrailLayer = CAShapeLayer()
 
     private var heightConstraint: NSLayoutConstraint?
+    private var topBarHeightConstraint: NSLayoutConstraint?
+    private var topBarTopConstraint: NSLayoutConstraint?
     private var sheetLeadingConstraint: NSLayoutConstraint?
     private var sheetTrailingConstraint: NSLayoutConstraint?
     private var sheetWidthConstraint: NSLayoutConstraint?
@@ -375,11 +377,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         topBarContainer.addArrangedSubview(topBarView)
         topBarContainer.translatesAutoresizingMaskIntoConstraints = false
         sheetContainer.addSubview(topBarContainer)
+        let tbTop = topBarContainer.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 4)
+        let tbHeight = topBarContainer.heightAnchor.constraint(equalToConstant: 40)
+        topBarTopConstraint = tbTop
+        topBarHeightConstraint = tbHeight
         NSLayoutConstraint.activate([
-            topBarContainer.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 4),
+            tbTop,
             topBarContainer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             topBarContainer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
-            topBarContainer.heightAnchor.constraint(equalToConstant: 40)
+            tbHeight
         ])
     }
 
@@ -421,7 +427,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         NSLayoutConstraint.activate([
             deletePreviewView.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor, constant: 12),
             deletePreviewView.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor, constant: -12),
-            deletePreviewView.centerYAnchor.constraint(equalTo: topBarContainer.centerYAnchor),
+            deletePreviewView.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 6),
             deletePreviewView.heightAnchor.constraint(equalToConstant: 32),
 
             deletePreviewLabel.leadingAnchor.constraint(equalTo: deletePreviewView.leadingAnchor, constant: 12),
@@ -556,9 +562,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         view.layoutIfNeeded()
     }
 
+    private var shouldShowTopBar: Bool {
+        settings.showTopBar || drawerMode != .none
+    }
+
     private func applyHeightConstraint() {
-        // Tight height matching real iOS 27 keyboard — kills the empty top headroom!
-        let targetHeight: CGFloat = isRegularPad ? 276 : 254
+        let barVisible = shouldShowTopBar
+        topBarContainer.isHidden = !barVisible
+        topBarHeightConstraint?.constant = barVisible ? 40 : 0
+        topBarTopConstraint?.constant = barVisible ? 4 : 2
+
+        let baseHeight: CGFloat = isRegularPad ? 276 : 254
+        let targetHeight: CGFloat = barVisible ? baseHeight : (baseHeight - 40)
         if let existing = heightConstraint {
             existing.constant = targetHeight
         } else {
@@ -952,7 +967,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 // Ready for tap OR horizontal cursor scrubbing.
                 break
 
-            case .shift, .modeSwitch, .returnKey, .dismiss:
+            case .modeSwitch:
+                showCallout(for: key, showFlickHint: nil)
+                scheduleModeSwitchSettingsPress(for: session)
+
+            case .shift, .returnKey, .dismiss:
                 showCallout(for: key, showFlickHint: nil)
             }
         }
@@ -1822,6 +1841,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keyCalloutView.isHidden = true
     }
 
+    private func scheduleModeSwitchSettingsPress(for session: TouchSession) {
+        cancelLongPress()
+        let id = session.id
+        longPressOwner = id
+        longPressTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled, let self, self.longPressOwner == id,
+                  let live = self.activeSessions[id], !live.committed,
+                  live.mode == .pending else { return }
+            live.mode = .longPressPopup
+            self.hideCallout()
+            live.initialKey.setPressed(false)
+            if self.settings.enableHaptics {
+                self.impactGenerator.impactOccurred(intensity: 0.50)
+            }
+            self.toggleDrawer(.settings)
+        }
+    }
+
     private func scheduleLongPress(for session: TouchSession) {
         cancelLongPress()
         guard !session.initialKey.spec.alternatives.isEmpty else { return }
@@ -1953,6 +1991,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         clipboardDrawer.isHidden = (drawerMode != .clipboard)
         emojiDrawer.isHidden = (drawerMode != .emoji)
         settingsDrawer.isHidden = (drawerMode != .settings)
+        applyHeightConstraint()
 
         if drawerMode == .clipboard {
             clipboardStore.reload()
@@ -2210,6 +2249,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settings.showSymbolFlickHints = enabled
         SharedStore.shared.saveSettings(settings)
         refreshKeyColorsAndLabels()
+    }
+
+    func settingsDrawerDidToggleShowTopBar(_ enabled: Bool) {
+        settings.showTopBar = enabled
+        SharedStore.shared.saveSettings(settings)
+        applyHeightConstraint()
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
+        refreshTopBar()
     }
 
     func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool) {

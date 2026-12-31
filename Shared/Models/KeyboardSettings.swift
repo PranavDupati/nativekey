@@ -28,6 +28,7 @@ public enum AutocorrectIntensity: String, Codable, CaseIterable, Identifiable, S
 }
 
 public struct KeyboardSettings: Codable, Equatable, Sendable {
+    public var showTopBar: Bool = true
     public var topBarMode: TopBarDisplayMode = .hybrid
     public var leftPinnedActions: [TopBarAction] = [.clipboard]
     public var rightPinnedActions: [TopBarAction] = [.undo, .settings]
@@ -68,6 +69,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
+        showTopBar = try values.decodeIfPresent(Bool.self, forKey: .showTopBar) ?? showTopBar
         topBarMode = try values.decodeIfPresent(TopBarDisplayMode.self, forKey: .topBarMode) ?? topBarMode
         leftPinnedActions = try values.decodeIfPresent([TopBarAction].self, forKey: .leftPinnedActions) ?? leftPinnedActions
         rightPinnedActions = try values.decodeIfPresent([TopBarAction].self, forKey: .rightPinnedActions) ?? rightPinnedActions

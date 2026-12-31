@@ -18,6 +18,7 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool)
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool)
     func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool)
+    func settingsDrawerDidToggleShowTopBar(_ enabled: Bool)
     func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool)
     func settingsDrawerDidClose()
 }
@@ -60,10 +61,13 @@ final class SettingsDrawerView: UIView {
     private let topBarScrollView = UIScrollView()
     private let topBarStack = UIStackView()
     private let styleCard = DrawerGroupedCard()
+    private let showTopBarSwitch = UISwitch()
     private let topBarModeControl = UISegmentedControl(items: ["Predictions", "Shortcuts", "Hybrid"])
     private let bubbleBarSwitch = UISwitch()
-    private let shortcutsHeader = DrawerSectionHeader(title: "Shortcuts", hint: "Hold top bar for Settings")
+    private let shortcutsHeader = DrawerSectionHeader(title: "Shortcuts", hint: "Hold top bar or 123")
     private let shortcutsCard = DrawerGroupedCard()
+    private var topBarModeRowContainer: UIView?
+    private var bubbleBarRowView: UIView?
     private var shortcutControls: [(action: TopBarAction, icon: UIImageView, control: UISegmentedControl)] = []
 
     private var primaryLabels: [UILabel] = []
@@ -240,7 +244,14 @@ final class SettingsDrawerView: UIView {
         topBarStack.translatesAutoresizingMaskIntoConstraints = false
         topBarScrollView.addSubview(topBarStack)
 
-        // Single grouped card for Style + Bubbled Side Buttons
+        // Single grouped card for Show Top Bar + Style + Bubbled Side Buttons
+        let showBarBuilt = DrawerStyle.makeToggleRow(title: "Show Top Bar", toggle: showTopBarSwitch) { [weak self] in
+            guard let self else { return }
+            self.delegate?.settingsDrawerDidToggleShowTopBar(self.showTopBarSwitch.isOn)
+        }
+        primaryLabels.append(showBarBuilt.label)
+        styleCard.addRow(showBarBuilt.row)
+
         let modeContainer = UIView()
         modeContainer.translatesAutoresizingMaskIntoConstraints = false
 
@@ -260,6 +271,7 @@ final class SettingsDrawerView: UIView {
             topBarModeControl.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight),
             topBarModeControl.bottomAnchor.constraint(equalTo: modeContainer.bottomAnchor, constant: -8)
         ])
+        topBarModeRowContainer = modeContainer
         styleCard.addRow(modeContainer)
 
         let bubbleBuilt = DrawerStyle.makeToggleRow(title: "Bubbled Side Buttons", toggle: bubbleBarSwitch) { [weak self] in
@@ -267,6 +279,7 @@ final class SettingsDrawerView: UIView {
             self.delegate?.settingsDrawerDidToggleBubbleTopBar(self.bubbleBarSwitch.isOn)
         }
         primaryLabels.append(bubbleBuilt.label)
+        bubbleBarRowView = bubbleBuilt.row
         styleCard.addRow(bubbleBuilt.row)
 
         // Single grouped card for all Top Bar Shortcuts
@@ -366,6 +379,15 @@ final class SettingsDrawerView: UIView {
         if let modeIdx = TopBarDisplayMode.allCases.firstIndex(of: settings.topBarMode) {
             topBarModeControl.selectedSegmentIndex = modeIdx
         }
+
+        showTopBarSwitch.isOn = settings.showTopBar
+        let barEnabled = settings.showTopBar
+        topBarModeRowContainer?.alpha = barEnabled ? 1.0 : 0.42
+        topBarModeRowContainer?.isUserInteractionEnabled = barEnabled
+        bubbleBarRowView?.alpha = barEnabled ? 1.0 : 0.42
+        bubbleBarRowView?.isUserInteractionEnabled = barEnabled
+        shortcutsCard.alpha = barEnabled ? 1.0 : 0.42
+        shortcutsCard.isUserInteractionEnabled = barEnabled
 
         autoCapSwitch.isOn = settings.autoCapitalize
         doubleSpaceSwitch.isOn = settings.doubleSpacePeriod

@@ -14,15 +14,20 @@ struct TopBarCustomizerView: View {
         NavigationStack {
             List {
                 Section {
+                    Toggle("Show Top Bar", isOn: $viewModel.settings.showTopBar)
                     Picker("Mode", selection: $viewModel.settings.topBarMode) {
                         ForEach(TopBarDisplayMode.allCases) { mode in
                             Text(mode.title).tag(mode)
                         }
                     }
+                    .disabled(!viewModel.settings.showTopBar)
+                    .opacity(viewModel.settings.showTopBar ? 1.0 : 0.45)
                     Text(viewModel.settings.topBarMode.description)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                     Toggle("Bubbled Side Buttons", isOn: $viewModel.settings.bubbleTopBarActions)
+                        .disabled(!viewModel.settings.showTopBar)
+                        .opacity(viewModel.settings.showTopBar ? 1.0 : 0.45)
                     Text("Wraps pinned top-bar shortcuts in circular frosted glass bubbles (inspired by Function Keyboard by Jake Mor).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -30,7 +35,7 @@ struct TopBarCustomizerView: View {
                     Text("Top Bar Style")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("Free Personal Team builds isolate this app from the keyboard extension, so these controls only update the Try tab preview. To customize Top Bar Style, Bubbled Side Buttons & Shortcuts live on the keyboard, tap ⚙️ or long-press the top bar inside nativekey.")
+                        Text("Free Personal Team builds isolate this app from the keyboard extension, so these controls only update the Try tab preview. To customize Show Top Bar, Style, Bubbled Side Buttons & Shortcuts live on the keyboard, tap ⚙️ or long-press the top bar / 123 inside nativekey.")
                     }
                 }
 
@@ -93,6 +98,7 @@ struct TopBarCustomizerView: View {
                 Section {
                     Button("Reset Top Bar to Default", role: .destructive) {
                         let defaults = KeyboardSettings.default
+                        viewModel.settings.showTopBar = defaults.showTopBar
                         viewModel.settings.topBarMode = defaults.topBarMode
                         viewModel.settings.leftPinnedActions = defaults.leftPinnedActions
                         viewModel.settings.rightPinnedActions = defaults.rightPinnedActions
