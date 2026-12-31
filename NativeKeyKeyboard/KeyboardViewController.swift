@@ -224,9 +224,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             controller.applyHeightConstraint()
         }
 
-        // Pre-warm the autocorrect and swipe engines off the main thread so the first keystroke never hitches.
-        DispatchQueue.global(qos: .userInitiated).async {
-            _ = AutocorrectEngine.shared
+        // Defer non-critical engine warm-up so cold launches (especially in Spotlight / rapid app
+        // switches) stay fast and avoid iOS watchdog timeouts or Jetsam fallbacks to Apple's keyboard.
+        if settings.effectiveAutocorrectIntensity != .off {
+            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) {
+                _ = AutocorrectEngine.shared
+            }
+        }
+        DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 1.0) {
             _ = SwipeTypingEngine.shared
         }
 
@@ -286,9 +291,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         dismissAlternatives()
+        hideCallout()
+        cancelActiveTouches()
         swipeTrailLayer.path = nil
         swipeTrailLayer.opacity = 0
-        keyCalloutView.isHidden = true
+        autocorrectEngine?.clearSessionIgnores()
+        shadowBefore = ""
     }
 
     override func viewDidLayoutSubviews() {
