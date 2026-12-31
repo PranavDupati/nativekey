@@ -102,7 +102,7 @@ public final class SwipeTypingEngine: Sendable {
         let curated = Self.uniqueLexiconWords
         for (rank, raw) in curated.enumerated() {
             let rankRatio = Float(rank) / Float(max(1, curated.count))
-            let prior = max(0.35, 0.96 - rankRatio * 0.42)
+            let prior = 0.96 - rankRatio * 0.26
             register(word: raw, freqPrior: prior)
         }
 
@@ -320,7 +320,7 @@ public final class SwipeTypingEngine: Sendable {
                     + (endErr * 0.50)
                     + (cornerPenalty * 0.34)
                     + (lenRatioErr * 0.48)
-                    - (entry.freqPrior * 0.72)
+                    - (entry.freqPrior * 0.07)
 
                 scored.append((entry.word, totalScore))
             }

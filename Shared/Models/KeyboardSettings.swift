@@ -83,8 +83,10 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         doubleSpacePeriod = try values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod) ?? doubleSpacePeriod
         autoCaptureClipboard = try values.decodeIfPresent(Bool.self, forKey: .autoCaptureClipboard) ?? autoCaptureClipboard
         useNativeGlassEffect = try values.decodeIfPresent(Bool.self, forKey: .useNativeGlassEffect) ?? useNativeGlassEffect
-        maxClipboardItems = try values.decodeIfPresent(Int.self, forKey: .maxClipboardItems) ?? maxClipboardItems
-        sheetCornerRadius = try values.decodeIfPresent(Double.self, forKey: .sheetCornerRadius) ?? sheetCornerRadius
+        let limit = try values.decodeIfPresent(Int.self, forKey: .maxClipboardItems) ?? maxClipboardItems
+        let radius = try values.decodeIfPresent(Double.self, forKey: .sheetCornerRadius) ?? sheetCornerRadius
+        maxClipboardItems = min(max(limit, 5), 200)
+        sheetCornerRadius = min(max(radius, 12), 48)
     }
 
     public static let `default` = KeyboardSettings()

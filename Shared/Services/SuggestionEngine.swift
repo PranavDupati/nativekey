@@ -56,7 +56,7 @@ public final class SuggestionEngine {
         }
 
         if context.hasSuffix(" ") || context.hasSuffix("\n") {
-            let previousWord = Self.extractLastWordBeforeWhitespace(from: context).lowercased()
+            let previousWord = Self.lookupKey(Self.extractLastWordBeforeWhitespace(from: context))
             if let hints = Self.nextWordHints[previousWord] {
                 return Array(hints.prefix(maxCount))
             }
@@ -68,7 +68,7 @@ public final class SuggestionEngine {
             return Array(Self.starterWords.prefix(maxCount))
         }
 
-        let lower = currentWord.lowercased()
+        let lower = Self.lookupKey(currentWord)
         guard let first = lower.first, let bucket = Self.buckets[first] else {
             return Array(Self.starterWords.prefix(maxCount))
         }
@@ -98,13 +98,20 @@ public final class SuggestionEngine {
         return results
     }
 
+    // Copy and undo need the exact original text, so normalize only for lookup.
+    private static func lookupKey(_ word: String) -> String {
+        let lower = word.lowercased()
+        guard lower.contains("’") || lower.contains("‘") else { return lower }
+        return lower.replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'")
+    }
+
     /// Zero-intermediate-array reverse slice extraction.
     nonisolated public static func extractCurrentWord(from context: String) -> String {
         var start = context.endIndex
         while start > context.startIndex {
             let previous = context.index(before: start)
             let ch = context[previous]
-            guard ch.isLetter || ch.isNumber || ch == "'" || ch == "’" else { break }
+            guard ch.isLetter || ch.isNumber || ch == "'" || ch == "’" || ch == "‘" else { break }
             start = previous
         }
         return String(context[start...])

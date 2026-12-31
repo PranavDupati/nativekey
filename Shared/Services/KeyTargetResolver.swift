@@ -60,22 +60,19 @@ public enum KeyTargetResolver {
         }
 
         // 2. If the touch landed solidly inside the center of the keycap, trust geometry 100%.
-        let geomCenter = centers[geometricIdx]
-        let dx0 = point.x - geomCenter.x
-        let dy0 = point.y - geomCenter.y
-        let deadCenterRadius = keyWidth * 0.28
-        if (dx0 * dx0 + dy0 * dy0) <= (deadCenterRadius * deadCenterRadius) {
+        let cell = hitRects[geometricIdx]
+        if cell.insetBy(dx: keyWidth * 0.10, dy: cell.height * 0.10).contains(point) {
             return geometricIdx
         }
 
         // 3. Ambiguous border tap: Bayesian posterior combining bivariate Gaussian touch model
         //    with log next-letter probability from the 25,000-word SymSpell dictionary.
         let sigmaX = max(10.0, Float(keyWidth) * 0.44)
-        let sigmaY = max(12.0, Float(keyWidth) * 0.56)
+        let sigmaY = max(12.0, Float(cell.height) * 0.44)
         let inv2SigmaX2 = 1.0 / (2.0 * sigmaX * sigmaX)
         let inv2SigmaY2 = 1.0 / (2.0 * sigmaY * sigmaY)
         let maxSearchDistSq = (keyWidth * 1.15) * (keyWidth * 1.15)
-        let priorWeight: Float = 0.72
+        let priorWeight: Float = 0.10
 
         var bestIdx = geometricIdx
         var bestScore: Float = -.greatestFiniteMagnitude
@@ -87,7 +84,7 @@ public enum KeyTargetResolver {
             let dx = point.x - c.x
             let dy = point.y - c.y
             let d2 = dx * dx + dy * dy
-            guard d2 <= maxSearchDistSq else { continue }
+            guard abs(dy) <= cell.height, d2 <= maxSearchDistSq else { continue }
 
             let fx = Float(dx)
             let fy = Float(dy)

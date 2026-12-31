@@ -246,34 +246,22 @@ public final class AutocorrectEngine: Sendable {
     /// Returns 26 next-letter probabilities (a...z) for dynamic key-target resizing.
     /// Uses fast top-frequency prefix scan for `prefix.count >= 2` blended with the L1-cached bigram matrix.
     public func nextLetterPriors(after prefix: String) -> [Float]? {
-        guard !prefix.isEmpty else { return nil }
-        var pBytes: [UInt8] = []
-        pBytes.reserveCapacity(prefix.utf8.count)
-        for b in prefix.utf8 {
-            if b >= 0x41 && b <= 0x5A {
-                pBytes.append(b + 32)
-            } else if b >= 0x61 && b <= 0x7A {
-                pBytes.append(b)
-            } else {
-                return nil
-            }
-        }
-        guard let lastByte = pBytes.last else { return nil }
-        let prevIdx = Int(lastByte) - 97
-        guard prevIdx >= 0 && prevIdx < 26 else { return nil }
-
-        // Start from L1-resident bigram transition row.
-        var out = [Float](repeating: 0.015, count: 26)
-        let rowBase = prevIdx * 26
-        for c in 0..<26 {
-            out[c] = max(0.015, bigramPriors[rowBase + c] * 0.55)
+        let pLen = prefix.utf8.count
+        guard pLen > 0 else { return nil }
+        var pBytes = SIMD16<UInt8>()
+        var lastByte: UInt8 = 0
+        for (i, byte) in prefix.utf8.enumerated() {
+            let lower = byte | 0x20
+            guard lower >= 97 && lower <= 122 else { return nil }
+            if pLen <= 12 { pBytes[i] = lower }
+            lastByte = lower
         }
 
-        // Boost exact prefix continuations from the top 3,500 most common English words (~0.01 ms).
-        let pLen = pBytes.count
-        if pLen >= 1 && pLen <= 12 {
+        let rowBase = Int(lastByte - 97) * 26
+        var out = Array(bigramPriors[rowBase..<(rowBase + 26)])
+        if pLen >= 2 && pLen <= 12 {
             let scanLimit = min(offsets.count, 3_500)
-            var prefixHits = [Float](repeating: 0, count: 26)
+            var prefixHits = SIMD32<Float>()
             var totalHits: Float = 0
             arena.withUnsafeBufferPointer { arenaPtr in
                 guard let base = arenaPtr.baseAddress else { return }
@@ -299,7 +287,7 @@ public final class AutocorrectEngine: Sendable {
             if totalHits > 0 {
                 let inv = 1.0 / totalHits
                 for c in 0..<26 {
-                    out[c] = max(out[c], (prefixHits[c] * inv) * 0.85 + out[c] * 0.25)
+                    out[c] = (prefixHits[c] * inv) * 0.85 + out[c] * 0.15
                 }
             }
         }
@@ -387,7 +375,8 @@ public final class AutocorrectEngine: Sendable {
         }
 
         let byteCount = lower.utf8.count
-        if byteCount <= 1 { return nil }
+        // Leave apostrophes and short abbreviations intact after exact contraction fixes.
+        guard byteCount >= 3, !lower.utf8.contains(39) else { return nil }
 
         // Stack-copy lowercase bytes once for zero-allocation hashing & edit-distance scoring.
         return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: max(24, byteCount)) { (inputBuf) -> String? in
@@ -403,10 +392,7 @@ public final class AutocorrectEngine: Sendable {
                 return nil
             }
 
-            // 3. Avoid guessing on 2-letter abbreviations/initials or very long tokens.
-            guard len >= 3 && len <= 22 else { return nil }
-
-            // 4. SymSpell Symmetric Delete candidate lookup using zero-allocation binary search.
+            // 3. SymSpell Symmetric Delete candidate lookup using zero-allocation binary search.
             var bestIdx: Int = -1
             var bestScore: Float = .greatestFiniteMagnitude
             let maxAllowedCost: Float

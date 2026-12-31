@@ -1,6 +1,6 @@
 # Keyboard regression checks
 
-Run `Tests/run.sh` from the repository root with Swift 6 on Linux or macOS. It builds an isolated executable for the shared models, settings migration, suggestions, swipe matching, autocorrection and edit history. It needs no signing credentials or network access.
+Run `Tests/run.sh` from the repository root with Swift 6 on macOS. It builds an isolated executable for the shared models, settings migration, suggestions, tap targeting, swipe matching, autocorrection, clipboard storage and edit history. It needs no signing credentials or network access.
 
 ## Device checks
 

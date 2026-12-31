@@ -58,15 +58,32 @@ struct NativeKeyRegressionChecks {
         let encoded = try JSONEncoder().encode(settings)
         let decoded = try JSONDecoder().decode(KeyboardSettings.self, from: encoded)
         precondition(decoded == settings)
+        for (json, count, radius) in [
+            ("{}", 50, 34.0),
+            (#"{"maxClipboardItems":-10,"sheetCornerRadius":0}"#, 5, 12.0),
+            (#"{"maxClipboardItems":999,"sheetCornerRadius":99}"#, 200, 48.0)
+        ] {
+            let bounded = try JSONDecoder().decode(KeyboardSettings.self, from: Data(json.utf8))
+            precondition(bounded.maxClipboardItems == count && bounded.sheetCornerRadius == radius)
+        }
 
         let engine = AutocorrectEngine.shared
         precondition(engine.loadedVocabularyCount >= 25_000)
         precondition(engine.correction(for: String(repeating: "q", count: 10000)) == nil)
         precondition(engine.correction(for: "Teh") == "The")
         precondition(engine.correction(for: "dont") == "don't")
-        for literal in ["ID", "ill", "lets", "GitHub", "café"] {
+        for literal in ["ID", "ill", "lets", "GitHub", "café", "Tom's", "Friday's", "'hello",
+                        "Tom’s", "Friday’s", "‘hello", "’hello"] {
             precondition(engine.correction(for: literal) == nil)
         }
+        precondition(engine.nextLetterPriors(after: "") == nil)
+        precondition(engine.nextLetterPriors(after: "éa") == nil)
+        for prefix in ["q", "th", "THI", "abcdefghijklmnop"] {
+            let priors = engine.nextLetterPriors(after: prefix)!
+            precondition(priors.count == 26 && priors.allSatisfy { (0...1).contains($0) })
+            precondition(abs(priors.reduce(0, +) - 1) < 0.0001)
+        }
+        checkTapTargets()
         for context in ["a@teh", "https://teh", "a_teh", "#teh", "file.teh", "v2teh", "teh "] {
             precondition(AutocorrectEngine.candidate(in: context) == nil)
         }
@@ -79,6 +96,11 @@ struct NativeKeyRegressionChecks {
         let suggestions = SuggestionEngine()
         precondition(SuggestionEngine.extractCurrentWord(from: "my cafe\u{301}") == "café")
         precondition(suggestions.suggestions(for: "Don'").contains("Don't"))
+        for quote in ["’", "‘"] {
+            precondition(suggestions.suggestions(for: "Don\(quote)").contains("Don't"))
+            precondition(suggestions.suggestions(for: "I\(quote)m ").first == "on")
+            precondition(SuggestionEngine.extractCurrentWord(from: "Don\(quote)") == "Don\(quote)")
+        }
         precondition(suggestions.suggestions(for: nil, maxCount: -1).isEmpty)
 
         let decoder = SwipeTypingEngine.shared
@@ -92,6 +114,87 @@ struct NativeKeyRegressionChecks {
         let collapsed = centers.mapValues { _ in CGPoint.zero }
         precondition(decoder.decode(path: [.zero, .zero, .zero],
                                     keyCenters: collapsed, keyWidth: 30).isEmpty)
+        // 390 pt iPhone letter rows, with the middle row inset and wider bottom keys.
+        var phone: [Character: CGPoint] = [:]
+        for (row, firstX, pitch, y) in [("qwertyuiop", 22.43, 38.35, 23.5),
+                                       ("asdfghjkl", 40.68, 38.58, 76.0),
+                                       ("zxcvbnm", 75.84, 39.72, 128.5)] {
+            for (i, letter) in row.enumerated() {
+                phone[letter] = CGPoint(x: firstX + Double(i) * pitch, y: y)
+            }
+        }
+        for word in ["sorry", "really", "tired", "getting"] {
+            let ranked = decoder.decode(path: word.map { phone[$0]! }, keyCenters: phone, keyWidth: 33.3)
+            precondition(ranked.first == word, "\(word) ranked \(ranked)")
+        }
+        checkClipboard()
         print("NativeKey regression checks passed")
+    }
+
+    static func checkTapTargets() {
+        var priors = [Float](repeating: 0.015, count: 26)
+        priors[1] = 0.625
+        let rects = (0..<3).map { CGRect(x: $0 * 40, y: 0, width: 40, height: 52) }
+        func tap(_ x: CGFloat) -> Int? {
+            KeyTargetResolver.resolveKeyIndex(at: CGPoint(x: x, y: 26), hitRects: rects,
+                centers: rects.map { CGPoint(x: $0.midX, y: $0.midY) }, letterIndices: [0, 1, -1],
+                keyWidth: 40, nextLetterPriors: priors)
+        }
+        precondition(tap(20) == 0 && tap(20 + 0.3 * 40) == 0)
+        precondition(tap(39) == 1 && tap(81) == 2)
+
+        // U, J and N on the 1366 pt iPad. The point lies 35 pt right of U's center.
+        let pad = [CGPoint(x: 794, y: 27), CGPoint(x: 844, y: 85.5), CGPoint(x: 790, y: 144)]
+        let hitRects = pad.map { CGRect(x: $0.x - 61, y: $0.y - 29.25, width: 122, height: 58.5) }
+        let hit = KeyTargetResolver.resolveKeyIndex(at: CGPoint(x: 829, y: 27), hitRects: hitRects,
+            centers: pad, letterIndices: [20, 9, 13], keyWidth: 115,
+            nextLetterPriors: AutocorrectEngine.shared.nextLetterPriors(after: "thi"))
+        precondition(hit == 0)
+    }
+
+    @MainActor static func checkClipboard() {
+        let suite = "NativeKeyTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SharedStore(userDefaults: defaults)
+        let a = ClipboardStore(store: store)
+        let b = ClipboardStore(store: SharedStore(userDefaults: UserDefaults(suiteName: suite)!))
+        precondition(a.add("old"))
+        let old = a.items[0]
+        precondition(b.add("new") && b.items.count == 2)
+        let new = b.items[0]
+        a.delete(old)
+        precondition(a.items == [new])
+        precondition(b.add("third") && b.items.map(\.text) == ["third", "new"])
+        precondition(a.togglePin(new) && a.items.count == 2)
+        b.clearUnpinned()
+        precondition(b.items.count == 1 && b.items[0].id == new.id && b.items[0].isPinned)
+        a.clearAll()
+        precondition(!b.togglePin(new) && b.items.isEmpty)
+
+        let full = String(repeating: "é", count: 32 * 1024)
+        precondition(!a.add(full + "x") && a.items.isEmpty)
+        for i in 0..<9 {
+            let clip = String(repeating: String(i), count: 64 * 1024)
+            precondition(a.add(clip))
+            if i == 0 { precondition(a.togglePin(a.items[0])) }
+        }
+        let saved = store.loadClipboardItems()
+        precondition(saved.count == 8 && saved[0].isPinned)
+        precondition(saved.map { $0.text.first! } == Array("08765432"))
+        for item in saved.dropFirst() { precondition(a.togglePin(item)) }
+        precondition(!b.add("x") && b.items.count == 8)
+        b.clearAll()
+
+        for i in 0..<6 { precondition(a.add(String(i))) }
+        var settings = KeyboardSettings()
+        settings.maxClipboardItems = 5
+        store.saveSettings(settings)
+        let clips = a.items
+        for item in clips.prefix(5) { precondition(a.togglePin(item)) }
+        precondition(!b.togglePin(clips[5]) && !b.add("full"))
+        precondition(b.togglePin(clips[0]) && a.togglePin(clips[5]))
+        a.clearAll()
+        precondition(store.loadClipboardItems().isEmpty)
     }
 }

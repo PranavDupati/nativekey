@@ -381,7 +381,7 @@ public struct NativeKeyPreviewKeyboard: View {
         let isPressed = (pressedKeyID == spec.id)
         let isActiveShift = (spec.kind == .shift && shiftState != .lowercase)
         let flickProgress = flickProgressByKey[spec.id] ?? 0
-        let hasFlick = (spec.flickLabel != nil && spec.systemImage == nil)
+        let hasFlick = settings.enableKeyFlicks && spec.flickLabel != nil && spec.systemImage == nil
 
         let bg: Color = {
             if isDark {
@@ -478,15 +478,16 @@ public struct NativeKeyPreviewKeyboard: View {
                     }
                     if hasFlick {
                         let dy = max(0, value.translation.height)
-                        flickProgressByKey[spec.id] = min(1, dy / 22.0)
-                        if dy > 16 {
+                        let dx = abs(value.translation.width)
+                        flickProgressByKey[spec.id] = (dx < 18) ? min(1, dy / 22.0) : 0
+                        if dy > 16 && dx < 18 {
                             flickTriggeredKeyID = spec.id
                         }
                     }
                 }
                 .onEnded { value in
                     pressedKeyID = nil
-                    let didFlick = (flickTriggeredKeyID == spec.id) || (hasFlick && value.translation.height > 16)
+                    let didFlick = (flickTriggeredKeyID == spec.id) || (hasFlick && value.translation.height > 16 && abs(value.translation.width) < 18)
                     flickProgressByKey[spec.id] = 0
                     flickTriggeredKeyID = nil
 
@@ -515,7 +516,7 @@ public struct NativeKeyPreviewKeyboard: View {
                         return
                     }
                     let saved = clipboardStore.add(text, sourceNote: "Demo")
-                    showToast(saved ? "Saved to local clipboard history" : "Clipboard history full")
+                    showToast(saved ? "Saved to local clipboard history" : "Clipboard full or clip too large")
                 } label: {
                     Text("Save Current")
                         .font(.system(size: 11.5, weight: .semibold))
@@ -574,7 +575,11 @@ public struct NativeKeyPreviewKeyboard: View {
                                 }
                                 .buttonStyle(.plain)
 
-                                Button { clipboardStore.togglePin(item) } label: {
+                                Button {
+                                    if !clipboardStore.togglePin(item) {
+                                        showToast("Pin limit reached")
+                                    }
+                                } label: {
                                     Image(systemName: item.isPinned ? "pin.fill" : "pin")
                                         .font(.system(size: 12))
                                         .foregroundStyle(item.isPinned ? .orange : (isDark ? .white.opacity(0.6) : .secondary))
@@ -717,7 +722,7 @@ public struct NativeKeyPreviewKeyboard: View {
         guard !text.isEmpty else { return }
         let removed = String(text.removeLast())
         historyTracker.recordDelete(removed)
-        if settings.autoCapitalize && currentPage == .letters && (text.isEmpty || text.hasSuffix("\n") || text.hasSuffix(". ")) {
+        if settings.autoCapitalize && currentPage == .letters && (text.isEmpty || text.hasSuffix("\n") || text.hasSuffix(". ") || text.hasSuffix("! ") || text.hasSuffix("? ")) {
             shiftState = .shifted
         }
     }
@@ -753,7 +758,7 @@ public struct NativeKeyPreviewKeyboard: View {
             let snippet = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if !snippet.isEmpty {
                 let saved = clipboardStore.add(snippet, sourceNote: "Copied")
-                showToast(saved ? "Copied to clipboard history" : "Clipboard history full")
+                showToast(saved ? "Copied to clipboard history" : "Clipboard full or clip too large")
             }
         case .selectAll:
             showToast("Jump Back moves the cursor in the iOS keyboard")

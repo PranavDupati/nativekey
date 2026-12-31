@@ -7,15 +7,15 @@ struct ClipboardHistoryView: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @ObservedObject var clipboardStore: ClipboardStore
     @State private var newSnippet = ""
-    @State private var saveError: String?
+    @State private var alertInfo: (title: String, message: String)?
 
     private func save(_ text: String, source: String) -> Bool {
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            saveError = "No text to save."
+            alertInfo = ("Clip not saved", "No text to save.")
             return false
         }
         let saved = clipboardStore.add(text, sourceNote: source)
-        saveError = saved ? nil : "Unpin a clip or increase the item limit to save more."
+        alertInfo = saved ? nil : ("Clip not saved", "Clip may be too large, or unpin a clip or increase the item limit.")
         return saved
     }
 
@@ -38,7 +38,7 @@ struct ClipboardHistoryView: View {
                         if let clip = UIPasteboard.general.string {
                             _ = save(clip, source: "Clipboard")
                         } else {
-                            saveError = "No text to save."
+                            alertInfo = ("Clip not saved", "No text to save.")
                         }
                     } label: {
                         Label("Import Current System Clipboard", systemImage: "doc.on.clipboard.fill")
@@ -48,7 +48,7 @@ struct ClipboardHistoryView: View {
 
                 Section {
                     Toggle("Auto-capture when keyboard opens", isOn: $viewModel.settings.autoCaptureClipboard)
-                    Stepper("Max items: \(viewModel.settings.maxClipboardItems)", value: $viewModel.settings.maxClipboardItems, in: 10...200, step: 10)
+                    Stepper("Max items: \(viewModel.settings.maxClipboardItems)", value: $viewModel.settings.maxClipboardItems, in: 5...200, step: 5)
                 } header: {
                     Text("Clipboard Preferences")
                 } footer: {
@@ -71,7 +71,9 @@ struct ClipboardHistoryView: View {
                                 }
                                 Spacer()
                                 Button {
-                                    clipboardStore.togglePin(item)
+                                    if !clipboardStore.togglePin(item) {
+                                        alertInfo = ("Pin limit reached", "Unpin a clip or increase the item limit to pin more.")
+                                    }
                                 } label: {
                                     Image(systemName: item.isPinned ? "pin.fill" : "pin")
                                         .foregroundStyle(item.isPinned ? .orange : .secondary)
@@ -90,13 +92,13 @@ struct ClipboardHistoryView: View {
                 }
             }
             .navigationTitle("Clipboard")
-            .alert("Clip not saved", isPresented: Binding(
-                get: { saveError != nil },
-                set: { if !$0 { saveError = nil } }
+            .alert(alertInfo?.title ?? "", isPresented: Binding(
+                get: { alertInfo != nil },
+                set: { if !$0 { alertInfo = nil } }
             )) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text(saveError ?? "")
+                Text(alertInfo?.message ?? "")
             }
             .toolbar {
                 if !clipboardStore.items.isEmpty {
