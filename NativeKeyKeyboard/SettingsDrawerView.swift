@@ -21,23 +21,32 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidClose()
 }
 
-/// Compact Liquid Glass quick-settings drawer embedded inside the keyboard extension.
-/// Splits **Typing** and **Top Bar** into clean tabs so Autocorrect, Top Bar Style,
-/// Bubbled Side Buttons, and Left/Right Shortcuts are all immediately accessible
-/// inside any app (even on a free Personal Team without App Group sharing).
+/// Clean grouped-inset Liquid Glass quick settings drawer embedded inside the keyboard extension.
+/// Built on shared `DrawerChrome` tokens so alignment, margins, borders, and icon weights match
+/// `ClipboardDrawerView` and `EmojiDrawerView` pixel-for-pixel.
 final class SettingsDrawerView: UIView {
     weak var delegate: SettingsDrawerDelegate?
 
     private let headerLabel = UILabel()
     private let sectionTabs = UISegmentedControl(items: ["Typing", "Top Bar"])
-    private let closeButton = UIButton(type: .system)
+    private lazy var closeButton = DrawerIconButton(
+        systemImage: "xmark",
+        accessibilityLabel: "Close Quick Settings",
+        pointSize: 11,
+        weight: .bold
+    ) { [weak self] in
+        self?.delegate?.settingsDrawerDidClose()
+    }
 
     // Typing tab
     private let typingScrollView = UIScrollView()
     private let typingStack = UIStackView()
-    private let intensityLabel = UILabel()
+    private let autocorrectHeader = DrawerSectionHeader(title: "Autocorrect")
+    private let autocorrectCard = DrawerGroupedCard()
     private let intensityControl = UISegmentedControl(items: AutocorrectIntensity.allCases.map(\.title))
     private let intensityDescription = UILabel()
+    private let behaviorHeader = DrawerSectionHeader(title: "Typing & Feel")
+    private let behaviorCard = DrawerGroupedCard()
     private let autoCapSwitch = UISwitch()
     private let doubleSpaceSwitch = UISwitch()
     private let keyPopupSwitch = UISwitch()
@@ -48,14 +57,14 @@ final class SettingsDrawerView: UIView {
     // Top Bar tab
     private let topBarScrollView = UIScrollView()
     private let topBarStack = UIStackView()
-    private let topBarModeLabel = UILabel()
+    private let styleCard = DrawerGroupedCard()
     private let topBarModeControl = UISegmentedControl(items: ["Predictions", "Shortcuts", "Hybrid"])
     private let bubbleBarSwitch = UISwitch()
-    private let shortcutsHintLabel = UILabel()
-    private var shortcutControls: [(action: TopBarAction, control: UISegmentedControl)] = []
+    private let shortcutsHeader = DrawerSectionHeader(title: "Shortcuts", hint: "Hold top bar for Settings")
+    private let shortcutsCard = DrawerGroupedCard()
+    private var shortcutControls: [(action: TopBarAction, icon: UIImageView, control: UISegmentedControl)] = []
 
-    private var rowTitleLabels: [UILabel] = []
-    private var rowCards: [UIView] = []
+    private var primaryLabels: [UILabel] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -74,7 +83,7 @@ final class SettingsDrawerView: UIView {
         addSubview(headerBar)
 
         headerLabel.text = "Settings"
-        headerLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        headerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         headerBar.addSubview(headerLabel)
 
@@ -84,95 +93,32 @@ final class SettingsDrawerView: UIView {
             self?.applySelectedTab()
         }, for: .valueChanged)
         headerBar.addSubview(sectionTabs)
-
-        closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        closeButton.accessibilityLabel = "Close Quick Settings"
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.addAction(UIAction { [weak self] _ in
-            self?.delegate?.settingsDrawerDidClose()
-        }, for: .touchUpInside)
         headerBar.addSubview(closeButton)
 
-        // MARK: Typing tab
-        typingScrollView.showsVerticalScrollIndicator = true
-        typingScrollView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(typingScrollView)
-
-        typingStack.axis = .vertical
-        typingStack.spacing = 5
-        typingStack.translatesAutoresizingMaskIntoConstraints = false
-        typingScrollView.addSubview(typingStack)
-
-        typingStack.addArrangedSubview(makeIntensityCard())
-        typingStack.addArrangedSubview(makeToggleRow(title: "Auto-Capitalize", toggle: autoCapSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleAutoCapitalize(self.autoCapSwitch.isOn)
-        })
-        typingStack.addArrangedSubview(makeToggleRow(title: "Double-Space Period", toggle: doubleSpaceSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleDoubleSpacePeriod(self.doubleSpaceSwitch.isOn)
-        })
-        typingStack.addArrangedSubview(makeToggleRow(title: "Key Preview Popups", toggle: keyPopupSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleKeyPopups(self.keyPopupSwitch.isOn)
-        })
-        typingStack.addArrangedSubview(makeToggleRow(title: "Haptics", toggle: hapticsSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleHaptics(self.hapticsSwitch.isOn)
-        })
-        typingStack.addArrangedSubview(makeToggleRow(title: "Pull-Down Key Flicks", toggle: keyFlicksSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleKeyFlicks(self.keyFlicksSwitch.isOn)
-        })
-        typingStack.addArrangedSubview(makeToggleRow(title: "Dedicated , and . Keys", toggle: commaPeriodSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleCommaAndPeriod(self.commaPeriodSwitch.isOn)
-        })
-
-        // MARK: Top Bar tab
-        topBarScrollView.showsVerticalScrollIndicator = true
-        topBarScrollView.isHidden = true
-        topBarScrollView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(topBarScrollView)
-
-        topBarStack.axis = .vertical
-        topBarStack.spacing = 5
-        topBarStack.translatesAutoresizingMaskIntoConstraints = false
-        topBarScrollView.addSubview(topBarStack)
-
-        topBarStack.addArrangedSubview(makeTopBarModeCard())
-        topBarStack.addArrangedSubview(makeToggleRow(title: "Bubbled Side Buttons", toggle: bubbleBarSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleBubbleTopBar(self.bubbleBarSwitch.isOn)
-        })
-        topBarStack.addArrangedSubview(makeShortcutsSectionHeader())
-        for action in TopBarAction.allCases {
-            topBarStack.addArrangedSubview(makeShortcutRow(for: action))
-        }
+        setupTypingTab()
+        setupTopBarTab()
 
         NSLayoutConstraint.activate([
-            headerBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            headerBar.heightAnchor.constraint(equalToConstant: 30),
+            headerBar.topAnchor.constraint(equalTo: topAnchor, constant: DrawerMetrics.topInset),
+            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
+            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
+            headerBar.heightAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
 
-            headerLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 2),
             headerLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
             sectionTabs.centerXAnchor.constraint(equalTo: headerBar.centerXAnchor),
             sectionTabs.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            sectionTabs.widthAnchor.constraint(equalToConstant: 158),
-            sectionTabs.heightAnchor.constraint(equalToConstant: 26),
+            sectionTabs.widthAnchor.constraint(equalToConstant: 152),
+            sectionTabs.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight),
 
             closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
             closeButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 28),
-            closeButton.heightAnchor.constraint(equalToConstant: 28),
 
-            typingScrollView.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 6),
-            typingScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            typingScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            typingScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            typingScrollView.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: DrawerMetrics.headerBottomSpacing),
+            typingScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
+            typingScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
+            typingScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DrawerMetrics.bottomInset),
 
             typingStack.topAnchor.constraint(equalTo: typingScrollView.topAnchor),
             typingStack.leadingAnchor.constraint(equalTo: typingScrollView.leadingAnchor),
@@ -180,10 +126,10 @@ final class SettingsDrawerView: UIView {
             typingStack.bottomAnchor.constraint(equalTo: typingScrollView.bottomAnchor, constant: -6),
             typingStack.widthAnchor.constraint(equalTo: typingScrollView.widthAnchor),
 
-            topBarScrollView.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 6),
-            topBarScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            topBarScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            topBarScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            topBarScrollView.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: DrawerMetrics.headerBottomSpacing),
+            topBarScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
+            topBarScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
+            topBarScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DrawerMetrics.bottomInset),
 
             topBarStack.topAnchor.constraint(equalTo: topBarScrollView.topAnchor),
             topBarStack.leadingAnchor.constraint(equalTo: topBarScrollView.leadingAnchor),
@@ -193,22 +139,19 @@ final class SettingsDrawerView: UIView {
         ])
     }
 
-    private func applySelectedTab() {
-        let showTopBar = (sectionTabs.selectedSegmentIndex == 1)
-        typingScrollView.isHidden = showTopBar
-        topBarScrollView.isHidden = !showTopBar
-    }
+    private func setupTypingTab() {
+        typingScrollView.showsVerticalScrollIndicator = false
+        typingScrollView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(typingScrollView)
 
-    private func makeIntensityCard() -> UIView {
-        let card = UIView()
-        card.layer.cornerRadius = 10
-        card.layer.cornerCurve = .continuous
-        card.translatesAutoresizingMaskIntoConstraints = false
+        typingStack.axis = .vertical
+        typingStack.spacing = 6
+        typingStack.translatesAutoresizingMaskIntoConstraints = false
+        typingScrollView.addSubview(typingStack)
 
-        intensityLabel.text = "Autocorrect Intensity"
-        intensityLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        intensityLabel.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(intensityLabel)
+        // Autocorrect grouped card
+        let intensityContainer = UIView()
+        intensityContainer.translatesAutoresizingMaskIntoConstraints = false
 
         intensityControl.translatesAutoresizingMaskIntoConstraints = false
         intensityControl.addAction(UIAction { [weak self] _ in
@@ -219,44 +162,81 @@ final class SettingsDrawerView: UIView {
             self.intensityDescription.text = selected.description
             self.delegate?.settingsDrawerDidChangeAutocorrectIntensity(selected)
         }, for: .valueChanged)
-        card.addSubview(intensityControl)
+        intensityContainer.addSubview(intensityControl)
 
-        intensityDescription.font = .systemFont(ofSize: 10.5, weight: .regular)
-        intensityDescription.numberOfLines = 0
-        intensityDescription.lineBreakMode = .byWordWrapping
+        intensityDescription.font = .systemFont(ofSize: 11, weight: .regular)
+        intensityDescription.numberOfLines = 1
+        intensityDescription.lineBreakMode = .byTruncatingTail
         intensityDescription.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(intensityDescription)
+        intensityContainer.addSubview(intensityDescription)
 
         NSLayoutConstraint.activate([
-            intensityLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
-            intensityLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            intensityLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            intensityControl.topAnchor.constraint(equalTo: intensityContainer.topAnchor, constant: 8),
+            intensityControl.leadingAnchor.constraint(equalTo: intensityContainer.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            intensityControl.trailingAnchor.constraint(equalTo: intensityContainer.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            intensityControl.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight),
 
-            intensityControl.topAnchor.constraint(equalTo: intensityLabel.bottomAnchor, constant: 4),
-            intensityControl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
-            intensityControl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
-            intensityControl.heightAnchor.constraint(equalToConstant: 26),
-
-            intensityDescription.topAnchor.constraint(equalTo: intensityControl.bottomAnchor, constant: 3),
-            intensityDescription.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            intensityDescription.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-            intensityDescription.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6)
+            intensityDescription.topAnchor.constraint(equalTo: intensityControl.bottomAnchor, constant: 5),
+            intensityDescription.leadingAnchor.constraint(equalTo: intensityContainer.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            intensityDescription.trailingAnchor.constraint(equalTo: intensityContainer.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            intensityDescription.bottomAnchor.constraint(equalTo: intensityContainer.bottomAnchor, constant: -8)
         ])
+        autocorrectCard.addRow(intensityContainer)
 
-        rowCards.append(card)
-        return card
+        // Typing & Feel grouped card (single inset group with crisp hairlines)
+        let toggleItems: [(String, UISwitch, () -> Void)] = [
+            ("Auto-Capitalize", autoCapSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleAutoCapitalize(self.autoCapSwitch.isOn)
+            }),
+            ("Double-Space Period", doubleSpaceSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleDoubleSpacePeriod(self.doubleSpaceSwitch.isOn)
+            }),
+            ("Key Preview Popups", keyPopupSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleKeyPopups(self.keyPopupSwitch.isOn)
+            }),
+            ("Haptic Feedback", hapticsSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleHaptics(self.hapticsSwitch.isOn)
+            }),
+            ("Pull-Down Key Flicks", keyFlicksSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleKeyFlicks(self.keyFlicksSwitch.isOn)
+            }),
+            ("Dedicated , and . Keys", commaPeriodSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleCommaAndPeriod(self.commaPeriodSwitch.isOn)
+            })
+        ]
+        for (title, toggle, handler) in toggleItems {
+            let built = DrawerStyle.makeToggleRow(title: title, toggle: toggle, onChange: handler)
+            primaryLabels.append(built.label)
+            behaviorCard.addRow(built.row)
+        }
+
+        typingStack.addArrangedSubview(autocorrectHeader)
+        typingStack.addArrangedSubview(autocorrectCard)
+        typingStack.setCustomSpacing(DrawerMetrics.sectionSpacing, after: autocorrectCard)
+        typingStack.addArrangedSubview(behaviorHeader)
+        typingStack.addArrangedSubview(behaviorCard)
     }
 
-    private func makeTopBarModeCard() -> UIView {
-        let card = UIView()
-        card.layer.cornerRadius = 10
-        card.layer.cornerCurve = .continuous
-        card.translatesAutoresizingMaskIntoConstraints = false
+    private func setupTopBarTab() {
+        topBarScrollView.showsVerticalScrollIndicator = false
+        topBarScrollView.isHidden = true
+        topBarScrollView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(topBarScrollView)
 
-        topBarModeLabel.text = "Top Bar Style"
-        topBarModeLabel.font = .systemFont(ofSize: 11.5, weight: .semibold)
-        topBarModeLabel.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(topBarModeLabel)
+        topBarStack.axis = .vertical
+        topBarStack.spacing = 6
+        topBarStack.translatesAutoresizingMaskIntoConstraints = false
+        topBarScrollView.addSubview(topBarStack)
+
+        // Single grouped card for Style + Bubbled Side Buttons
+        let modeContainer = UIView()
+        modeContainer.translatesAutoresizingMaskIntoConstraints = false
 
         topBarModeControl.translatesAutoresizingMaskIntoConstraints = false
         topBarModeControl.addAction(UIAction { [weak self] _ in
@@ -265,57 +245,55 @@ final class SettingsDrawerView: UIView {
             let idx = max(0, min(modes.count - 1, self.topBarModeControl.selectedSegmentIndex))
             self.delegate?.settingsDrawerDidChangeTopBarMode(modes[idx])
         }, for: .valueChanged)
-        card.addSubview(topBarModeControl)
+        modeContainer.addSubview(topBarModeControl)
 
         NSLayoutConstraint.activate([
-            topBarModeLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
-            topBarModeLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            topBarModeLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
-
-            topBarModeControl.topAnchor.constraint(equalTo: topBarModeLabel.bottomAnchor, constant: 4),
-            topBarModeControl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 8),
-            topBarModeControl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
-            topBarModeControl.heightAnchor.constraint(equalToConstant: 26),
-            topBarModeControl.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -6)
+            topBarModeControl.topAnchor.constraint(equalTo: modeContainer.topAnchor, constant: 8),
+            topBarModeControl.leadingAnchor.constraint(equalTo: modeContainer.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            topBarModeControl.trailingAnchor.constraint(equalTo: modeContainer.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            topBarModeControl.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight),
+            topBarModeControl.bottomAnchor.constraint(equalTo: modeContainer.bottomAnchor, constant: -8)
         ])
+        styleCard.addRow(modeContainer)
 
-        rowCards.append(card)
-        return card
+        let bubbleBuilt = DrawerStyle.makeToggleRow(title: "Bubbled Side Buttons", toggle: bubbleBarSwitch) { [weak self] in
+            guard let self else { return }
+            self.delegate?.settingsDrawerDidToggleBubbleTopBar(self.bubbleBarSwitch.isOn)
+        }
+        primaryLabels.append(bubbleBuilt.label)
+        styleCard.addRow(bubbleBuilt.row)
+
+        // Single grouped card for all Top Bar Shortcuts
+        for action in TopBarAction.allCases {
+            let built = makeShortcutRow(for: action)
+            shortcutsCard.addRow(built.row, leadingSeparatorInset: 38)
+        }
+
+        topBarStack.addArrangedSubview(styleCard)
+        topBarStack.setCustomSpacing(DrawerMetrics.sectionSpacing, after: styleCard)
+        topBarStack.addArrangedSubview(shortcutsHeader)
+        topBarStack.addArrangedSubview(shortcutsCard)
     }
 
-    private func makeShortcutsSectionHeader() -> UIView {
-        let holder = UIView()
-        holder.translatesAutoresizingMaskIntoConstraints = false
-        shortcutsHintLabel.text = "Shortcuts (Off / Left / Right) · Hold top bar anytime for Settings"
-        shortcutsHintLabel.font = .systemFont(ofSize: 10.5, weight: .semibold)
-        shortcutsHintLabel.numberOfLines = 0
-        shortcutsHintLabel.translatesAutoresizingMaskIntoConstraints = false
-        holder.addSubview(shortcutsHintLabel)
-        NSLayoutConstraint.activate([
-            shortcutsHintLabel.topAnchor.constraint(equalTo: holder.topAnchor, constant: 4),
-            shortcutsHintLabel.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 4),
-            shortcutsHintLabel.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -4),
-            shortcutsHintLabel.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -1)
-        ])
-        return holder
-    }
+    private func makeShortcutRow(for action: TopBarAction) -> (row: UIView, icon: UIImageView, label: UILabel, control: UISegmentedControl) {
+        let row = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
 
-    private func makeShortcutRow(for action: TopBarAction) -> UIView {
-        let card = UIView()
-        card.layer.cornerRadius = 10
-        card.layer.cornerCurve = .continuous
-        card.translatesAutoresizingMaskIntoConstraints = false
-
-        let icon = UIImageView(image: UIImage(systemName: action.systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium)))
+        let icon = UIImageView(
+            image: UIImage(
+                systemName: action.filledSystemImage,
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
+            )
+        )
         icon.contentMode = .scaleAspectFit
         icon.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(icon)
+        row.addSubview(icon)
 
         let label = UILabel()
         label.text = action.title
-        label.font = .systemFont(ofSize: 12.5, weight: .medium)
+        label.font = .systemFont(ofSize: 13, weight: .medium)
         label.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(label)
+        row.addSubview(label)
 
         let seg = UISegmentedControl(items: ["Off", "L", "R"])
         seg.translatesAutoresizingMaskIntoConstraints = false
@@ -324,76 +302,53 @@ final class SettingsDrawerView: UIView {
                   let placement = ShortcutPlacement(rawValue: seg.selectedSegmentIndex) else { return }
             self.delegate?.settingsDrawerDidSetShortcutPlacement(action, placement: placement)
         }, for: .valueChanged)
-        card.addSubview(seg)
+        row.addSubview(seg)
 
         NSLayoutConstraint.activate([
-            card.heightAnchor.constraint(equalToConstant: 36),
-            icon.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
-            icon.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            row.heightAnchor.constraint(equalToConstant: DrawerMetrics.rowHeight),
+            icon.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            icon.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             icon.widthAnchor.constraint(equalToConstant: 18),
             label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
-            label.centerYAnchor.constraint(equalTo: card.centerYAnchor),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
             label.trailingAnchor.constraint(lessThanOrEqualTo: seg.leadingAnchor, constant: -8),
-            seg.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
-            seg.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-            seg.widthAnchor.constraint(equalToConstant: 108),
+            seg.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            seg.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            seg.widthAnchor.constraint(equalToConstant: 102),
             seg.heightAnchor.constraint(equalToConstant: 24)
         ])
 
-        rowTitleLabels.append(label)
-        rowCards.append(card)
-        shortcutControls.append((action: action, control: seg))
-        return card
+        primaryLabels.append(label)
+        shortcutControls.append((action: action, icon: icon, control: seg))
+        return (row, icon, label, seg)
     }
 
-    private func makeToggleRow(title: String, toggle: UISwitch, onChange: @escaping () -> Void) -> UIView {
-        let card = UIView()
-        card.layer.cornerRadius = 10
-        card.layer.cornerCurve = .continuous
-        card.translatesAutoresizingMaskIntoConstraints = false
-
-        let label = UILabel()
-        label.text = title
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        card.addSubview(label)
-
-        toggle.transform = CGAffineTransform(scaleX: 0.80, y: 0.80)
-        toggle.translatesAutoresizingMaskIntoConstraints = false
-        toggle.addAction(UIAction { _ in onChange() }, for: .valueChanged)
-        card.addSubview(toggle)
-
-        NSLayoutConstraint.activate([
-            card.heightAnchor.constraint(equalToConstant: 36),
-            label.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            label.centerYAnchor.constraint(equalTo: card.centerYAnchor),
-            label.trailingAnchor.constraint(lessThanOrEqualTo: toggle.leadingAnchor, constant: -8),
-            toggle.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -8),
-            toggle.centerYAnchor.constraint(equalTo: card.centerYAnchor)
-        ])
-
-        rowTitleLabels.append(label)
-        rowCards.append(card)
-        return card
+    private func applySelectedTab() {
+        let showTopBar = (sectionTabs.selectedSegmentIndex == 1)
+        typingScrollView.isHidden = showTopBar
+        topBarScrollView.isHidden = !showTopBar
     }
 
     func update(settings: KeyboardSettings, isDark: Bool) {
-        let primary = isDark ? UIColor.white.withAlphaComponent(0.92) : UIColor.black.withAlphaComponent(0.88)
-        let secondary = isDark ? UIColor.white.withAlphaComponent(0.62) : UIColor.black.withAlphaComponent(0.56)
+        let palette = DrawerPalette.resolve(isDark: isDark)
 
-        headerLabel.textColor = primary
-        closeButton.tintColor = secondary
-        intensityLabel.textColor = secondary
-        intensityDescription.textColor = secondary
+        headerLabel.textColor = palette.primaryText
+        closeButton.apply(palette: palette)
+        autocorrectHeader.apply(palette: palette)
+        autocorrectCard.apply(palette: palette)
+        behaviorHeader.apply(palette: palette)
+        behaviorCard.apply(palette: palette)
+        styleCard.apply(palette: palette)
+        shortcutsHeader.apply(palette: palette)
+        shortcutsCard.apply(palette: palette)
+        intensityDescription.textColor = palette.secondaryText
 
-        let normalAttrs: [NSAttributedString.Key: Any] = [.foregroundColor: secondary, .font: UIFont.systemFont(ofSize: 11.5, weight: .medium)]
-        let selectedAttrs: [NSAttributedString.Key: Any] = [.foregroundColor: primary, .font: UIFont.systemFont(ofSize: 11.5, weight: .semibold)]
+        for label in primaryLabels {
+            label.textColor = palette.primaryText
+        }
 
         for seg in [sectionTabs, intensityControl, topBarModeControl] {
-            seg.overrideUserInterfaceStyle = isDark ? .dark : .light
-            seg.selectedSegmentTintColor = isDark ? UIColor.white.withAlphaComponent(0.28) : .white
-            seg.setTitleTextAttributes(normalAttrs, for: .normal)
-            seg.setTitleTextAttributes(selectedAttrs, for: .selected)
+            DrawerStyle.apply(to: seg, palette: palette, fontSize: 11.5)
         }
 
         let intensity = settings.effectiveAutocorrectIntensity
@@ -402,7 +357,6 @@ final class SettingsDrawerView: UIView {
         }
         intensityDescription.text = intensity.description
 
-        topBarModeLabel.textColor = secondary
         if let modeIdx = TopBarDisplayMode.allCases.firstIndex(of: settings.topBarMode) {
             topBarModeControl.selectedSegmentIndex = modeIdx
         }
@@ -415,16 +369,8 @@ final class SettingsDrawerView: UIView {
         bubbleBarSwitch.isOn = settings.bubbleTopBarActions
         commaPeriodSwitch.isOn = settings.showCommaAndPeriod
 
-        let cardColor = isDark ? UIColor.white.withAlphaComponent(0.12) : UIColor.white.withAlphaComponent(0.76)
-        for card in rowCards { card.backgroundColor = cardColor }
-        for label in rowTitleLabels { label.textColor = primary }
-
-        shortcutsHintLabel.textColor = secondary
         for entry in shortcutControls {
-            entry.control.overrideUserInterfaceStyle = isDark ? .dark : .light
-            entry.control.selectedSegmentTintColor = isDark ? UIColor.white.withAlphaComponent(0.28) : .white
-            entry.control.setTitleTextAttributes(normalAttrs, for: .normal)
-            entry.control.setTitleTextAttributes(selectedAttrs, for: .selected)
+            DrawerStyle.apply(to: entry.control, palette: palette, fontSize: 11)
             if settings.leftPinnedActions.contains(entry.action) {
                 entry.control.selectedSegmentIndex = ShortcutPlacement.left.rawValue
             } else if settings.rightPinnedActions.contains(entry.action) {
@@ -432,9 +378,7 @@ final class SettingsDrawerView: UIView {
             } else {
                 entry.control.selectedSegmentIndex = ShortcutPlacement.off.rawValue
             }
-            if let iconView = entry.control.superview?.subviews.first(where: { $0 is UIImageView }) as? UIImageView {
-                iconView.tintColor = entry.control.selectedSegmentIndex == 0 ? secondary : primary
-            }
+            entry.icon.tintColor = entry.control.selectedSegmentIndex == 0 ? palette.tertiaryText : palette.primaryText
         }
     }
 }

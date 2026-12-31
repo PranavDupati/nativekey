@@ -71,10 +71,10 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
         addSubview(collectionView)
 
         NSLayoutConstraint.activate([
-            header.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            header.heightAnchor.constraint(equalToConstant: 32),
+            header.topAnchor.constraint(equalTo: topAnchor, constant: DrawerMetrics.topInset),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
+            header.heightAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
 
             abcButton.leadingAnchor.constraint(equalTo: header.leadingAnchor),
             abcButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
@@ -88,10 +88,10 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
             categoryStack.leadingAnchor.constraint(greaterThanOrEqualTo: abcButton.trailingAnchor, constant: 8),
             categoryStack.trailingAnchor.constraint(lessThanOrEqualTo: deleteButton.leadingAnchor, constant: -8),
 
-            collectionView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
-            collectionView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
-            collectionView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
-            collectionView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
+            collectionView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: DrawerMetrics.headerBottomSpacing),
+            collectionView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset - 2),
+            collectionView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(DrawerMetrics.horizontalInset - 2)),
+            collectionView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DrawerMetrics.bottomInset)
         ])
 
         rebuildCategories()
@@ -99,9 +99,9 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
 
     func applyTheme(isDark: Bool) {
         self.isDarkTheme = isDark
-        let fg = isDark ? UIColor.white.withAlphaComponent(0.88) : UIColor.black.withAlphaComponent(0.82)
-        abcButton.setTitleColor(fg, for: .normal)
-        deleteButton.tintColor = fg
+        let palette = DrawerPalette.resolve(isDark: isDark)
+        abcButton.setTitleColor(palette.primaryText, for: .normal)
+        deleteButton.tintColor = palette.primaryText
         rebuildCategories()
         collectionView.reloadData()
     }

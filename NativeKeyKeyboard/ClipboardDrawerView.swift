@@ -18,8 +18,22 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
     private let headerLabel = UILabel()
     private let statusLabel = UILabel()
     private let captureButton = UIButton(type: .system)
-    private let clearButton = UIButton(type: .system)
-    private let closeButton = UIButton(type: .system)
+    private lazy var clearButton = DrawerIconButton(
+        systemImage: "trash",
+        accessibilityLabel: "Clear Unpinned Clips",
+        pointSize: 11.5,
+        weight: .medium
+    ) { [weak self] in
+        self?.delegate?.clipboardDrawerDidRequestClearUnpinned()
+    }
+    private lazy var closeButton = DrawerIconButton(
+        systemImage: "xmark",
+        accessibilityLabel: "Close Clipboard History",
+        pointSize: 11,
+        weight: .bold
+    ) { [weak self] in
+        self?.delegate?.clipboardDrawerDidClose()
+    }
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = UILabel()
 
@@ -44,7 +58,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         headerBar.translatesAutoresizingMaskIntoConstraints = false
         addSubview(headerBar)
 
-        headerLabel.text = "Clipboard History"
+        headerLabel.text = "Clipboard"
         headerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
         headerBar.addSubview(headerLabel)
@@ -53,10 +67,10 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         captureConfig.title = "Save Copied"
         captureConfig.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
             var outgoing = incoming
-            outgoing.font = .systemFont(ofSize: 12.5, weight: .semibold)
+            outgoing.font = .systemFont(ofSize: 12, weight: .semibold)
             return outgoing
         }
-        captureConfig.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 10, bottom: 5, trailing: 10)
+        captureConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 11, bottom: 0, trailing: 11)
         captureConfig.cornerStyle = .capsule
         captureButton.configuration = captureConfig
         captureButton.translatesAutoresizingMaskIntoConstraints = false
@@ -64,19 +78,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
             self?.delegate?.clipboardDrawerDidRequestCapturePasteboard()
         }, for: .touchUpInside)
         headerBar.addSubview(captureButton)
-
-        clearButton.setImage(UIImage(systemName: "trash"), for: .normal)
-        clearButton.translatesAutoresizingMaskIntoConstraints = false
-        clearButton.addAction(UIAction { [weak self] _ in
-            self?.delegate?.clipboardDrawerDidRequestClearUnpinned()
-        }, for: .touchUpInside)
         headerBar.addSubview(clearButton)
-
-        closeButton.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
-        closeButton.translatesAutoresizingMaskIntoConstraints = false
-        closeButton.addAction(UIAction { [weak self] _ in
-            self?.delegate?.clipboardDrawerDidClose()
-        }, for: .touchUpInside)
         headerBar.addSubview(closeButton)
 
         statusLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
@@ -99,35 +101,32 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         addSubview(emptyLabel)
 
         NSLayoutConstraint.activate([
-            headerBar.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
-            headerBar.heightAnchor.constraint(equalToConstant: 32),
+            headerBar.topAnchor.constraint(equalTo: topAnchor, constant: DrawerMetrics.topInset),
+            headerBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
+            headerBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
+            headerBar.heightAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
 
-            headerLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            headerLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 2),
             headerLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
             closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
             closeButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            closeButton.widthAnchor.constraint(equalToConstant: 28),
-            closeButton.heightAnchor.constraint(equalToConstant: 28),
 
-            clearButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -4),
+            clearButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
             clearButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            clearButton.widthAnchor.constraint(equalToConstant: 28),
-            clearButton.heightAnchor.constraint(equalToConstant: 28),
 
-            captureButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -6),
+            captureButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -8),
             captureButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            captureButton.heightAnchor.constraint(equalToConstant: DrawerMetrics.iconButtonSize),
 
-            statusLabel.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 1),
-            statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
-            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            statusLabel.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 3),
+            statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset + 2),
+            statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(DrawerMetrics.horizontalInset + 2)),
 
-            tableView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 4),
-            tableView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
-            tableView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
-            tableView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+            tableView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 6),
+            tableView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset - 4),
+            tableView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(DrawerMetrics.horizontalInset - 4)),
+            tableView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DrawerMetrics.bottomInset),
 
             emptyLabel.centerXAnchor.constraint(equalTo: tableView.centerXAnchor),
             emptyLabel.centerYAnchor.constraint(equalTo: tableView.centerYAnchor),
@@ -143,32 +142,29 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         self.isDarkTheme = isDark
         self.hasFullAccess = hasFullAccess
 
-        let primary = isDark ? UIColor.white.withAlphaComponent(0.92) : UIColor.black.withAlphaComponent(0.88)
-        let secondary = isDark ? UIColor.white.withAlphaComponent(0.62) : UIColor.black.withAlphaComponent(0.56)
+        let palette = DrawerPalette.resolve(isDark: isDark)
 
-        headerLabel.textColor = primary
-        clearButton.tintColor = secondary
-        closeButton.tintColor = secondary
-        captureButton.configuration?.background.backgroundColor = isDark
-            ? UIColor.white.withAlphaComponent(0.20)
-            : UIColor.systemBlue.withAlphaComponent(0.14)
-        captureButton.configuration?.baseForegroundColor = isDark ? .white : .systemBlue
+        headerLabel.textColor = palette.primaryText
+        clearButton.apply(palette: palette)
+        closeButton.apply(palette: palette)
+        captureButton.configuration?.background.backgroundColor = palette.accentFill
+        captureButton.configuration?.baseForegroundColor = palette.accentForeground
 
         if let statusMessage {
             statusLabel.text = statusMessage
             statusLabel.textColor = isDark ? UIColor.systemYellow.withAlphaComponent(0.92) : UIColor.systemOrange
         } else if !hasFullAccess {
-            statusLabel.text = "Allow Full Access in Settings to read iOS clipboard. Everything stays 100% local."
-            statusLabel.textColor = secondary
+            statusLabel.text = "Allow Full Access in Settings to read iOS clipboard."
+            statusLabel.textColor = palette.secondaryText
         } else {
-            statusLabel.text = "On-device only · Tap any clip to insert · Pin favorites"
-            statusLabel.textColor = secondary
+            statusLabel.text = "On-device only · Tap any clip to insert"
+            statusLabel.textColor = palette.secondaryText
         }
 
         emptyLabel.text = hasFullAccess
             ? "No clips saved yet.\nCopy text anywhere, then tap “Save Copied”."
             : "Clipboard access needs Full Access enabled\nin Settings → General → Keyboard → Keyboards → nativekey."
-        emptyLabel.textColor = secondary
+        emptyLabel.textColor = palette.secondaryText
         emptyLabel.isHidden = !items.isEmpty
         tableView.isHidden = items.isEmpty
         if needsReload {
