@@ -132,11 +132,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let impactGenerator = UIImpactFeedbackGenerator(style: .light)
     private let flickHapticGenerator = UIImpactFeedbackGenerator(style: .medium)
 
-    deinit {
-        longPressTimer?.invalidate()
-        backspaceTimer?.invalidate()
-    }
-
     // MARK: - Lifecycle
     override func viewDidLoad() {
         super.viewDidLoad()
