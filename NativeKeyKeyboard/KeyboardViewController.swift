@@ -122,6 +122,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     // Key preview callout (shown for ALL keys!) & long-press alternates
     private let keyCalloutView = UIView()
+    private let keyCalloutBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let keyCalloutLabel = UILabel()
     private let keyCalloutSubLabel = UILabel()
     private var alternatePopupView: UIView?
@@ -351,20 +352,26 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func setupCallout() {
         keyCalloutView.isHidden = true
         keyCalloutView.isUserInteractionEnabled = false
-        keyCalloutView.layer.cornerRadius = 11
+        keyCalloutView.layer.cornerRadius = 15
         keyCalloutView.layer.cornerCurve = .continuous
         keyCalloutView.layer.shadowColor = UIColor.black.cgColor
-        keyCalloutView.layer.shadowOpacity = 0.28
-        keyCalloutView.layer.shadowOffset = CGSize(width: 0, height: 4)
-        keyCalloutView.layer.shadowRadius = 8
+        keyCalloutView.layer.shadowOpacity = 0.34
+        keyCalloutView.layer.shadowOffset = CGSize(width: 0, height: 6)
+        keyCalloutView.layer.shadowRadius = 12
 
-        keyCalloutLabel.font = .systemFont(ofSize: 30, weight: .regular)
+        keyCalloutBlurView.layer.cornerRadius = 15
+        keyCalloutBlurView.layer.cornerCurve = .continuous
+        keyCalloutBlurView.clipsToBounds = true
+        keyCalloutBlurView.isUserInteractionEnabled = false
+        keyCalloutView.addSubview(keyCalloutBlurView)
+
+        keyCalloutLabel.font = .systemFont(ofSize: 32, weight: .regular)
         keyCalloutLabel.textAlignment = .center
-        keyCalloutView.addSubview(keyCalloutLabel)
+        keyCalloutBlurView.contentView.addSubview(keyCalloutLabel)
 
-        keyCalloutSubLabel.font = .systemFont(ofSize: 11, weight: .medium)
+        keyCalloutSubLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
         keyCalloutSubLabel.textAlignment = .center
-        keyCalloutView.addSubview(keyCalloutSubLabel)
+        keyCalloutBlurView.contentView.addSubview(keyCalloutSubLabel)
 
         view.addSubview(keyCalloutView)
     }
@@ -458,9 +465,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             sheetRimLayer.strokeColor = UIColor.clear.cgColor
         }
 
-        keyCalloutView.backgroundColor = dark ? UIColor(white: 0.34, alpha: 0.98) : .white
+        keyCalloutView.backgroundColor = .clear
+        keyCalloutBlurView.effect = UIBlurEffect(style: dark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+        keyCalloutBlurView.contentView.backgroundColor = dark
+            ? UIColor(white: 0.30, alpha: 0.42)
+            : UIColor.white.withAlphaComponent(0.70)
         keyCalloutLabel.textColor = dark ? .white : .label
-        keyCalloutSubLabel.textColor = dark ? UIColor.white.withAlphaComponent(0.62) : .secondaryLabel
+        keyCalloutSubLabel.textColor = dark ? UIColor.white.withAlphaComponent(0.58) : .secondaryLabel
         swipeTrailLayer.strokeColor = dark
             ? UIColor.white.withAlphaComponent(0.65).cgColor
             : UIColor.systemBlue.withAlphaComponent(0.65).cgColor
@@ -1079,18 +1090,33 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
 
         let rect = keyView.convert(keyView.bounds, to: view)
-        let calloutSize = CGSize(width: max(48, min(72, rect.width * 1.28)), height: 56)
-        keyCalloutView.frame = CGRect(
-            x: max(4, min(view.bounds.width - calloutSize.width - 4, rect.midX - calloutSize.width / 2)),
-            y: rect.minY - calloutSize.height - 6,
-            width: calloutSize.width,
-            height: calloutSize.height
-        )
-        keyCalloutLabel.frame = CGRect(x: 0, y: showFlickHint == nil ? 0 : 12, width: calloutSize.width, height: showFlickHint == nil ? calloutSize.height : calloutSize.height - 14)
+        // Wide, tall, soft-rounded bubble matching Screenshot 2 — ALWAYS clamped cleanly
+        // inside y >= 2 so iOS's extension host window never slices the top edge off!
+        let calloutWidth = max(52, min(72, rect.width * 1.48))
+        let desiredHeight: CGFloat = 62
+        let spaceAbove = rect.minY - 6
+        let calloutHeight = min(desiredHeight, max(44, spaceAbove))
+        let rawY = rect.minY - calloutHeight - 5
+        let clampedY = max(2, rawY)
+        let clampedX = max(4, min(view.bounds.width - calloutWidth - 4, rect.midX - calloutWidth / 2))
+
+        keyCalloutView.frame = CGRect(x: clampedX, y: clampedY, width: calloutWidth, height: calloutHeight)
+        keyCalloutBlurView.frame = keyCalloutView.bounds
+        let cornerR: CGFloat = min(16, calloutHeight * 0.28)
+        keyCalloutView.layer.cornerRadius = cornerR
+        keyCalloutBlurView.layer.cornerRadius = cornerR
+
+        if let hint = showFlickHint, calloutHeight >= 46 {
+            keyCalloutLabel.frame = CGRect(x: 0, y: 2, width: calloutWidth, height: calloutHeight - 15)
+            keyCalloutSubLabel.frame = CGRect(x: 0, y: calloutHeight - 16, width: calloutWidth, height: 13)
+            keyCalloutSubLabel.text = "↓ \(hint)"
+            keyCalloutSubLabel.isHidden = false
+        } else {
+            keyCalloutLabel.frame = keyCalloutBlurView.bounds
+            keyCalloutSubLabel.isHidden = true
+        }
+        keyCalloutLabel.font = .systemFont(ofSize: calloutHeight < 50 ? 28 : 32, weight: .regular)
         keyCalloutLabel.text = text
-        keyCalloutSubLabel.frame = CGRect(x: 0, y: 4, width: calloutSize.width, height: 14)
-        keyCalloutSubLabel.text = showFlickHint.map { "↓ \($0)" }
-        keyCalloutSubLabel.isHidden = (showFlickHint == nil)
         keyCalloutView.isHidden = false
     }
 
