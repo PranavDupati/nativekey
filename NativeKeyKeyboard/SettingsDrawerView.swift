@@ -82,7 +82,8 @@ final class SettingsDrawerView: UIView {
         addSubview(intensityControl)
 
         intensityDescription.font = .systemFont(ofSize: 11, weight: .regular)
-        intensityDescription.lineBreakMode = .byTruncatingTail
+        intensityDescription.numberOfLines = 0
+        intensityDescription.lineBreakMode = .byWordWrapping
         intensityDescription.translatesAutoresizingMaskIntoConstraints = false
         addSubview(intensityDescription)
 

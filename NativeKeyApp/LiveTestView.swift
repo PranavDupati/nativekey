@@ -2,6 +2,7 @@ import SwiftUI
 
 struct LiveTestView: View {
     @EnvironmentObject private var viewModel: AppViewModel
+    @Environment(\.colorScheme) private var systemColorScheme
     @State private var realInputText = ""
     @State private var useRealKeyboard = false
     @FocusState private var isRealFieldFocused: Bool
@@ -91,10 +92,17 @@ struct LiveTestView: View {
             .navigationTitle("nativekey")
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
+                    let isCurrentlyDark: Bool = {
+                        switch viewModel.settings.appearance {
+                        case .dark: return true
+                        case .light: return false
+                        case .system: return systemColorScheme == .dark
+                        }
+                    }()
                     Button {
-                        viewModel.settings.appearance = (viewModel.settings.appearance == .dark) ? .light : .dark
+                        viewModel.settings.appearance = isCurrentlyDark ? .light : .dark
                     } label: {
-                        Image(systemName: viewModel.settings.appearance == .dark ? "moon.fill" : "sun.max.fill")
+                        Image(systemName: isCurrentlyDark ? "moon.fill" : "sun.max.fill")
                     }
                 }
             }

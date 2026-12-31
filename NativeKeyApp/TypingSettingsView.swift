@@ -48,7 +48,7 @@ struct TypingSettingsView: View {
                 Section("Feedback & Appearance") {
                     Toggle("Key Press Popup Callouts", isOn: $viewModel.settings.enableKeyPopups)
                     Toggle("Haptic Feedback", isOn: $viewModel.settings.enableHaptics)
-                    Toggle("Native iOS 26/27 UIGlassEffect", isOn: $viewModel.settings.useNativeGlassEffect)
+                    Toggle("Native Glass on Floating iPad", isOn: $viewModel.settings.useNativeGlassEffect)
                     Picker("Appearance", selection: $viewModel.settings.appearance) {
                         ForEach(KeyboardAppearancePreference.allCases) { pref in
                             Text(pref.title).tag(pref)

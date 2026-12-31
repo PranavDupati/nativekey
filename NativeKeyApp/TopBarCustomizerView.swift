@@ -81,8 +81,11 @@ struct TopBarCustomizerView: View {
                 }
 
                 Section {
-                    Button("Reset to iOS 27 Default", role: .destructive) {
-                        viewModel.settings = .default
+                    Button("Reset Top Bar to Default", role: .destructive) {
+                        let defaults = KeyboardSettings.default
+                        viewModel.settings.topBarMode = defaults.topBarMode
+                        viewModel.settings.leftPinnedActions = defaults.leftPinnedActions
+                        viewModel.settings.rightPinnedActions = defaults.rightPinnedActions
                     }
                 }
             }
