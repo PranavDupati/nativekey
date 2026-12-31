@@ -80,34 +80,6 @@ struct TopBarCustomizerView: View {
                     }
                 }
 
-                Section("Layout & Feel") {
-                    Toggle("Dedicated Comma (,) & Period (.) Keys", isOn: $viewModel.settings.showCommaAndPeriod)
-                    Toggle("Native iOS 26/27 UIGlassEffect", isOn: $viewModel.settings.useNativeGlassEffect)
-                    Toggle("Key Press Popup Callouts", isOn: $viewModel.settings.enableKeyPopups)
-                    Toggle("Haptic Feedback", isOn: $viewModel.settings.enableHaptics)
-                    Toggle("Auto-Capitalize Sentences", isOn: $viewModel.settings.autoCapitalize)
-                    Picker("Autocorrect Intensity", selection: Binding(
-                        get: { viewModel.settings.effectiveAutocorrectIntensity },
-                        set: { newValue in
-                            viewModel.settings.autocorrectIntensity = newValue
-                            viewModel.settings.enableAutocorrect = (newValue != .off)
-                        }
-                    )) {
-                        ForEach(AutocorrectIntensity.allCases) { level in
-                            Text(level.title).tag(level)
-                        }
-                    }
-                    Text(viewModel.settings.effectiveAutocorrectIntensity.description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    Toggle("Double-Space inserts Period", isOn: $viewModel.settings.doubleSpacePeriod)
-                    Picker("Appearance", selection: $viewModel.settings.appearance) {
-                        ForEach(KeyboardAppearancePreference.allCases) { pref in
-                            Text(pref.title).tag(pref)
-                        }
-                    }
-                }
-
                 Section {
                     Button("Reset to iOS 27 Default", role: .destructive) {
                         viewModel.settings = .default

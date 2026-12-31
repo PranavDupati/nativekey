@@ -534,7 +534,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 items: clipboardStore.items,
                 isDark: dark,
                 hasFullAccess: hasFullAccess,
-                autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                 statusMessage: clipboardStatusMessage
             )
         }
@@ -1517,7 +1516,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 items: clipboardStore.items,
                 isDark: isDarkTheme,
                 hasFullAccess: hasFullAccess,
-                autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                 statusMessage: clipboardStatusMessage
             )
         } else if drawerMode == .emoji {
@@ -1542,7 +1540,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     items: clipboardStore.items,
                     isDark: isDarkTheme,
                     hasFullAccess: false,
-                    autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                     statusMessage: clipboardStatusMessage
                 )
             }
@@ -1563,7 +1560,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 items: clipboardStore.items,
                 isDark: isDarkTheme,
                 hasFullAccess: hasFullAccess,
-                autocorrectIntensity: settings.effectiveAutocorrectIntensity,
                 statusMessage: clipboardStatusMessage
             )
         }
@@ -1664,39 +1660,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     func clipboardDrawerDidTogglePin(_ item: ClipboardItem) {
         clipboardStore.togglePin(item)
-        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, autocorrectIntensity: settings.effectiveAutocorrectIntensity, statusMessage: nil)
+        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: nil)
     }
 
     func clipboardDrawerDidDelete(_ item: ClipboardItem) {
         clipboardStore.delete(item)
-        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, autocorrectIntensity: settings.effectiveAutocorrectIntensity, statusMessage: nil)
+        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: nil)
     }
 
     func clipboardDrawerDidRequestClearUnpinned() {
         clipboardStore.clearUnpinned()
-        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, autocorrectIntensity: settings.effectiveAutocorrectIntensity, statusMessage: "Cleared unpinned clips.")
-    }
-
-    func clipboardDrawerDidCycleAutocorrectIntensity() {
-        let all = AutocorrectIntensity.allCases
-        let current = settings.effectiveAutocorrectIntensity
-        let idx = all.firstIndex(of: current) ?? 0
-        let next = all[(idx + 1) % all.count]
-        settings.autocorrectIntensity = next
-        settings.enableAutocorrect = (next != .off)
-        SharedStore.shared.saveSettings(settings)
-        if settings.enableHaptics {
-            impactGenerator.impactOccurred(intensity: 0.40)
-        }
-        clipboardDrawer.update(
-            items: clipboardStore.items,
-            isDark: isDarkTheme,
-            hasFullAccess: hasFullAccess,
-            autocorrectIntensity: next,
-            statusMessage: next.description
-        )
-        refreshSuggestions()
-        refreshTopBar()
+        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: "Cleared unpinned clips.")
     }
 
     func clipboardDrawerDidClose() {

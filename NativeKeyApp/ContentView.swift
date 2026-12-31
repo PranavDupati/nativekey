@@ -20,6 +20,11 @@ struct ContentView: View {
                     Label("Clipboard", systemImage: "doc.on.clipboard")
                 }
 
+            TypingSettingsView()
+                .tabItem {
+                    Label("Settings", systemImage: "gearshape")
+                }
+
             SetupPrivacyView()
                 .tabItem {
                     Label("Privacy", systemImage: "hand.raised.shield")
