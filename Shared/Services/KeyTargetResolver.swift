@@ -21,7 +21,7 @@ public enum KeyTargetResolver {
         centers: [CGPoint],
         letterIndices: [Int], // -1 for non-letter, 0...25 for 'a'...'z'
         keyWidth: CGFloat,
-        nextLetterPriors: [Float]?
+        nextLetterPriors: @autoclosure () -> [Float]?
     ) -> Int? {
         guard !hitRects.isEmpty,
               hitRects.count == centers.count,
@@ -52,18 +52,15 @@ public enum KeyTargetResolver {
         }
 
         // Non-letter keys always stay strictly geometric.
-        guard letterIndices[geometricIdx] >= 0,
-              let priors = nextLetterPriors,
-              priors.count == 26,
-              keyWidth > 12 else {
-            return geometricIdx
-        }
+        guard letterIndices[geometricIdx] >= 0, keyWidth > 12 else { return geometricIdx }
 
         // 2. If the touch landed solidly inside the center of the keycap, trust geometry 100%.
         let cell = hitRects[geometricIdx]
         if cell.insetBy(dx: keyWidth * 0.10, dy: cell.height * 0.10).contains(point) {
             return geometricIdx
         }
+        // Computing priors scans the dictionary, so only do it for an ambiguous touch.
+        guard let priors = nextLetterPriors(), priors.count == 26 else { return geometricIdx }
 
         // 3. Ambiguous border tap: Bayesian posterior combining bivariate Gaussian touch model
         //    with log next-letter probability from the 25,000-word SymSpell dictionary.

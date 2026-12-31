@@ -76,11 +76,30 @@ struct NativeKeyRegressionChecks {
                         "Tom’s", "Friday’s", "‘hello", "’hello",
                         "cannot", "css", "api", "cpu", "gpu", "sql", "json", "url", "yaml",
                         "backend", "frontend", "readme", "fallback", "hotkey", "texting",
-                        "icloud", "watchos", "Facebook", "Macbook", "Airplay", "Margot", "Sanand",
+                        "icloud", "watchos", "Facebook", "Macbook", "Airplay", "Sanand",
                         "dataset", "onboard", "passcode", "roadmap", "runtime", "signup",
                         "testcase", "wellbeing", "whitespace", "worktree"] {
             precondition(engine.correction(for: literal) == nil, "unexpected edit for \(literal)")
             precondition(engine.correction(for: literal, intensity: .light) == nil, "unexpected light edit for \(literal)")
+        }
+        // The app passes the system spell checker as `isProtected`, for names and words outside the list.
+        precondition(engine.correction(for: "Margot", isProtected: { $0 == "Margot" }) == nil)
+        precondition(engine.correction(for: "teh", isProtected: { _ in true }) == "the")
+        for word in ["mom", "math", "favorite", "theater", "traveling", "yay", "memes", "mills", "i'm "] {
+            precondition(engine.correction(for: word) == nil, "unexpected edit for \(word)")
+        }
+        for (typo, fix) in [("hwen", "when"), ("vrey", "very"), ("frend", "friend"), ("sory", "sorry"),
+                            ("trafic", "traffic"), ("tyrany", "tyranny"), ("clck", "click"), ("hepl", "help"),
+                            ("cantt", "can't"), ("youll", "you'll"), ("itll", "it'll"), ("i'm", "I'm"),
+                            ("ihave", "I have"), ("wensday", "Wednesday")] {
+            precondition(engine.correction(for: typo) == fix, "\(typo) gave \(engine.correction(for: typo) ?? "nothing")")
+        }
+        precondition(engine.correction(for: "wantto", intensity: .aggressive) == "want to")
+        for typo in ["tay", "cick", "anel", "fape", "nicset"] {
+            for intensity in AutocorrectIntensity.allCases {
+                let fix = engine.correction(for: typo, intensity: intensity) ?? ""
+                precondition(!AutocorrectEngine.neverSuggested.contains(fix), "\(typo) gave \(fix)")
+            }
         }
         precondition(engine.correction(for: "inthe") == "in the")
         precondition(engine.correction(for: "onthe") == "on the")
@@ -120,6 +139,26 @@ struct NativeKeyRegressionChecks {
             precondition(SuggestionEngine.extractCurrentWord(from: "Don\(quote)") == "Don\(quote)")
         }
         precondition(suggestions.suggestions(for: nil, maxCount: -1).isEmpty)
+        // A tap replaces the typed word, so unrelated words must never fill the bar.
+        precondition(suggestions.suggestions(for: "xyzzy") == ["xyzzy", "", ""])
+        precondition(suggestions.suggestions(for: "12") == ["12", "", ""])
+        precondition(suggestions.suggestions(for: "embarr").contains("embarrassed"))
+        precondition(suggestions.suggestions(for: "HEL").allSatisfy { $0 == $0.uppercased() })
+        precondition(suggestions.suggestions(for: "a green ") == ["I", "the", "I'm"])
+        precondition(suggestions.suggestions(for: "Done. ") == ["I", "The", "I'm"])
+        precondition(SuggestionEngine.extractCurrentWord(from: "say ‘hel") == "hel")
+
+        let bursts = TextHistoryTracker()
+        bursts.recordInsert("a pasted line")
+        bursts.recordInsert("x")
+        bursts.recordInsert("y")
+        precondition(bursts.popEdit(undo: true)! == ("xy", ""))
+        precondition(bursts.popEdit(undo: true)! == ("a pasted line", ""))
+
+        // One unknown value must not reset the others.
+        let partial = try JSONDecoder().decode(
+            KeyboardSettings.self, from: Data(#"{"autoCapitalize":false,"appearance":"sepia"}"#.utf8))
+        precondition(!partial.autoCapitalize && partial.appearance == .system)
 
         let decoder = SwipeTypingEngine.shared
         let path = [CGPoint(x: 0, y: 0), CGPoint(x: 180, y: 0),
@@ -141,7 +180,7 @@ struct NativeKeyRegressionChecks {
                 phone[letter] = CGPoint(x: firstX + Double(i) * pitch, y: y)
             }
         }
-        for word in ["sorry", "really", "tired", "getting"] {
+        for word in ["sorry", "really", "tired", "getting", "shot", "tie", "mills"] {
             let ranked = decoder.decode(path: word.map { phone[$0]! }, keyCenters: phone, keyWidth: 33.3)
             precondition(ranked.first == word, "\(word) ranked \(ranked)")
         }

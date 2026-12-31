@@ -72,6 +72,9 @@ public final class SwipeTypingEngine: Sendable {
         @inline(__always)
         func register(word: String, freqPrior: Float) {
             let lower = word.lowercased()
+            // "i'm" and friends always take a capital I, even mid-sentence.
+            let word = lower.hasPrefix("i'") ? "I" + word.dropFirst() : word
+            let freqPrior = AutocorrectEngine.neverSuggested.contains(lower) ? 0 : freqPrior
             // Strip apostrophes so contractions like "don't" / "i'm" can be swiped smoothly across letters.
             var indices: [UInt8] = []
             indices.reserveCapacity(lower.utf8.count)
@@ -98,15 +101,10 @@ public final class SwipeTypingEngine: Sendable {
             ))
         }
 
-        // 1. Register curated everyday words + contractions first (high baseline prior so "don't"/"nativekey" stay snappy).
+        // 1. Top 10,000 real English words from the bundled SymSpell dictionary (MIT), plus any curated word
+        //    ranked lower. Curated words use their real frequency too, or "shout" would beat "shot".
         let curated = Self.uniqueLexiconWords
-        for (rank, raw) in curated.enumerated() {
-            let rankRatio = Float(rank) / Float(max(1, curated.count))
-            let prior = 0.96 - rankRatio * 0.26
-            register(word: raw, freqPrior: prior)
-        }
-
-        // 2. Enrich swipe vocabulary with top 10,000 real English words from bundled SymSpell dictionary (MIT).
+        let curatedForms = Dictionary(curated.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
         if let url = Bundle.main.url(forResource: "symspell_en_25k", withExtension: "txt"),
            let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
             data.withUnsafeBytes { rawBuf in
@@ -119,7 +117,7 @@ public final class SwipeTypingEngine: Sendable {
                 var wordBytes: [UInt8] = []
                 wordBytes.reserveCapacity(24)
 
-                while pos < total && loadedCount < limit {
+                while pos < total {
                     while pos < total && (base[pos] == 0x0A || base[pos] == 0x0D) { pos += 1 }
                     if pos >= total { break }
 
@@ -157,10 +155,18 @@ public final class SwipeTypingEngine: Sendable {
                     if maxFreqLog == 0 { maxFreqLog = max(1.0, logF) }
                     let normPrior = max(0.05, min(1.0, logF / maxFreqLog))
                     let word = String(decoding: wordBytes, as: UTF8.self)
-                    register(word: word, freqPrior: normPrior)
+                    let curatedForm = curatedForms[word]
+                    if loadedCount < limit || curatedForm != nil {
+                        register(word: curatedForm ?? word, freqPrior: normPrior)
+                    }
                     loadedCount += 1
                 }
             }
+        }
+
+        // 2. Curated words missing from the file: contractions and names such as "don't" and "nativekey".
+        for (rank, raw) in curated.enumerated() {
+            register(word: raw, freqPrior: 0.96 - Float(rank) / Float(max(1, curated.count)) * 0.26)
         }
 
         self.entriesByFirst = buckets

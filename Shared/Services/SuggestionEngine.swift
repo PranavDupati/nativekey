@@ -39,7 +39,7 @@ public final class SuggestionEngine {
     private static let buckets: [Character: [IndexedWord]] = {
         var map: [Character: [IndexedWord]] = [:]
         var seen = Set<String>()
-        for raw in extraTerms + SwipeTypingEngine.uniqueLexiconWords {
+        for raw in SwipeTypingEngine.uniqueLexiconWords + extraTerms {
             let lower = raw.lowercased()
             guard let first = lower.first, seen.insert(lower).inserted else { continue }
             map[first, default: []].append(IndexedWord(raw: raw, lower: lower, preservesCase: raw != lower))
@@ -49,53 +49,61 @@ public final class SuggestionEngine {
 
     public init() {}
 
+    /// While a word is being typed, slots without a match come back as "" rather than as unrelated
+    /// words: tapping a suggestion replaces the typed word.
     public func suggestions(for contextBeforeCursor: String?, maxCount: Int = 3) -> [String] {
         guard maxCount > 0 else { return [] }
         guard let context = contextBeforeCursor, !context.isEmpty else {
             return Array(Self.starterWords.prefix(maxCount))
         }
+        let trimmed = context.trimmingCharacters(in: .whitespaces)
+        let startsSentence = trimmed.isEmpty || ".!?\n".contains(trimmed.last ?? "\n")
+        let starters = Self.starterWords.prefix(maxCount).map {
+            startsSentence || $0.hasPrefix("I") ? $0 : $0.lowercased()
+        }
 
         if context.hasSuffix(" ") || context.hasSuffix("\n") {
             let previousWord = Self.lookupKey(Self.extractLastWordBeforeWhitespace(from: context))
-            if let hints = Self.nextWordHints[previousWord] {
+            if !startsSentence, let hints = Self.nextWordHints[previousWord] {
                 return Array(hints.prefix(maxCount))
             }
-            return Array(Self.starterWords.prefix(maxCount))
+            return starters
         }
 
         let currentWord = Self.extractCurrentWord(from: context)
-        guard !currentWord.isEmpty else {
-            return Array(Self.starterWords.prefix(maxCount))
-        }
+        guard !currentWord.isEmpty else { return starters }
 
         let lower = Self.lookupKey(currentWord)
-        guard let first = lower.first, let bucket = Self.buckets[first] else {
-            return Array(Self.starterWords.prefix(maxCount))
-        }
-
+        let bucket = lower.first.flatMap { Self.buckets[$0] } ?? []
         let isCap = currentWord.first?.isUppercase == true
+        let isAllCaps = currentWord.count >= 2 && currentWord == currentWord.uppercased() && currentWord != currentWord.lowercased()
+        func cased(_ word: String, preservesCase: Bool) -> String {
+            if isAllCaps { return word.uppercased() }
+            return isCap && !preservesCase ? word.prefix(1).uppercased() + word.dropFirst() : word
+        }
         var results: [String] = []
         results.reserveCapacity(maxCount)
 
         for entry in bucket where entry.lower.hasPrefix(lower) {
-            let formatted = (isCap && !entry.preservesCase) ? entry.raw.prefix(1).uppercased() + entry.raw.dropFirst() : entry.raw
+            let formatted = cased(entry.raw, preservesCase: entry.preservesCase)
             if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
                 results.append(formatted)
                 if results.count >= maxCount { break }
             }
         }
 
-        if results.isEmpty {
-            return Array(Self.starterWords.prefix(maxCount))
-        }
-
-        for fallback in Self.starterWords where results.count < maxCount {
-            if !results.contains(where: { $0.caseInsensitiveCompare(fallback) == .orderedSame }) {
-                results.append(fallback)
+        // The curated list is small, so fill up from the 25k dictionary.
+        if results.count < maxCount {
+            for word in AutocorrectEngine.shared.completions(of: lower, limit: maxCount * 2) where results.count < maxCount {
+                let formatted = cased(word, preservesCase: false)
+                if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
+                    results.append(formatted)
+                }
             }
         }
-
-        return results
+        // An unknown word is offered as typed, so the tap keeps it and adds a space.
+        if results.isEmpty { results.append(currentWord) }
+        return results + Array(repeating: "", count: maxCount - results.count)
     }
 
     // Copy and undo need the exact original text, so normalize only for lookup.
@@ -114,6 +122,8 @@ public final class SuggestionEngine {
             guard ch.isLetter || ch.isNumber || ch == "'" || ch == "’" || ch == "‘" else { break }
             start = previous
         }
+        // An opening quote is not part of the word it precedes.
+        while start < context.endIndex, "'’‘".contains(context[start]) { start = context.index(after: start) }
         return String(context[start...])
     }
 

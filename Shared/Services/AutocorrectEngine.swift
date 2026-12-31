@@ -15,9 +15,8 @@ import os
 ///   edit-distance-1 Symmetric Delete — zero per-bucket heap allocations
 /// - Evaluates QWERTY-weighted Damerau-Levenshtein over ASCII bytes using a precomputed 26×26
 ///   distance table and a stack-local rolling row buffer (zero per-candidate heap allocations)
-/// - Combines **SymSpell** Symmetric Delete (Wolf Garbe, MIT), **SymSpell LookupCompound**
-///   2-word missing-space splitting, and **Peter Norvig `edits1`** (referenced via `barrust/pyspellchecker`, MIT)
-///   for words outside the top-16k delete index — zero extra RAM!
+/// - Combines **SymSpell** Symmetric Delete (Wolf Garbe, MIT) with **SymSpell LookupCompound**
+///   2-word missing-space splitting
 /// - Protects session-ignored words with `OSAllocatedUnfairLock`
 public final class AutocorrectEngine: Sendable {
     public static let shared = AutocorrectEngine()
@@ -72,8 +71,8 @@ public final class AutocorrectEngine: Sendable {
         var exactBuf: [UInt64] = []
         exactBuf.reserveCapacity(26_000)
 
-        var seenHashes = Set<UInt64>()
-        seenHashes.reserveCapacity(32_000)
+        var firstIndexByHash: [UInt64: Int] = [:]
+        firstIndexByHash.reserveCapacity(26_000)
 
         @inline(__always)
         func appendWord(bytes: UnsafeBufferPointer<UInt8>, count: UInt64) {
@@ -81,13 +80,12 @@ public final class AutocorrectEngine: Sendable {
             guard len >= 1 && len <= 255, offsetBuf.count < Int(UInt16.max) else { return }
 
             let hash = Self.fnv1a48(bytes)
-            // Guard against collisions among exact words using byte comparison if hash was seen.
-            if seenHashes.contains(hash) {
-                if Self.existsInArena(hash: hash, bytes: bytes, exact: exactBuf, arena: arenaBuf, offsets: offsetBuf, lengths: lengthBuf) {
-                    return
-                }
+            // Compare bytes too, so a hash collision never drops a real word.
+            if let seen = firstIndexByHash[hash] {
+                let start = Int(offsetBuf[seen])
+                if arenaBuf[start..<(start + Int(lengthBuf[seen]))].elementsEqual(bytes) { return }
             } else {
-                seenHashes.insert(hash)
+                firstIndexByHash[hash] = offsetBuf.count
             }
 
             let wordIdx = UInt16(offsetBuf.count)
@@ -165,17 +163,22 @@ public final class AutocorrectEngine: Sendable {
             }
         }
 
+        // These words stay valid when typed on purpose, but are never offered. A negative boost marks them.
+        for word in Self.neverSuggested {
+            let hash = Array(word.utf8).withUnsafeBufferPointer { Self.fnv1a48($0) }
+            if let index = firstIndexByHash[hash] { boostBuf[index] = -1 }
+        }
+
         // 3. Sort exact lookup table for binary search.
         exactBuf.sort()
 
-        // 4. Build compact SymSpell edit-distance-1 Symmetric Delete index over top 16,000 words.
+        // 4. Build compact SymSpell edit-distance-1 Symmetric Delete index over every word.
         //    Each entry packs `(fnv1a48(deleteWord) << 16) | wordIdx` into a single UInt64 (8 bytes).
         var deleteBuf: [UInt64] = []
-        deleteBuf.reserveCapacity(120_000)
-        let indexLimit = min(offsetBuf.count, 16_000)
+        deleteBuf.reserveCapacity(200_000)
         arenaBuf.withUnsafeBufferPointer { arenaPtr in
             guard let base = arenaPtr.baseAddress else { return }
-            for i in 0..<indexLimit {
+            for i in 0..<offsetBuf.count {
                 let start = Int(offsetBuf[i])
                 let len = Int(lengthBuf[i])
                 guard len >= 2 && len <= 16 else { continue }
@@ -319,8 +322,15 @@ public final class AutocorrectEngine: Sendable {
     }
 
     /// Returns a frequency-ranked, QWERTY-weighted correction if `rawWord` appears misspelled.
-    /// - Parameter intensity: Controls aggressiveness (`off`, `light`, `balanced`, `aggressive`).
-    public func correction(for rawWord: String, intensity: AutocorrectIntensity = .balanced) -> String? {
+    /// - Parameters:
+    ///   - intensity: Controls aggressiveness (`off`, `light`, `balanced`, `aggressive`).
+    ///   - isProtected: Asked once, only before returning a guess (known fixes skip it). Return `true` to
+    ///     keep the typed word, e.g. because the system spell checker knows it and this 25k list does not.
+    public func correction(
+        for rawWord: String,
+        intensity: AutocorrectIntensity = .balanced,
+        isProtected: (String) -> Bool = { _ in false }
+    ) -> String? {
         // Index entries have at most 16 letters. Bound deletion work for long tokens.
         guard intensity != .off, !rawWord.isEmpty, rawWord.utf8.count <= 17 else { return nil }
 
@@ -354,7 +364,7 @@ public final class AutocorrectEngine: Sendable {
         if isIgnored { return nil }
 
         // These spellings have common literal meanings, including the acronym ID.
-        if ["id", "ill", "lets"].contains(lower) { return nil }
+        if Self.literalWords.contains(lower) { return nil }
 
         // Skip ALL-CAPS acronyms unless it's a known typo like "TEH".
         if rawWord.count >= 2 && hasUpper && allUpper && letterCount == rawWord.utf8.count {
@@ -396,26 +406,18 @@ public final class AutocorrectEngine: Sendable {
             var bestIdx: Int = -1
             var bestScore: Float = .greatestFiniteMagnitude
             let maxAllowedCost: Float
-            let freqScale: Float
-            let freqCap: Float
             let allowEdit2: Bool
             switch intensity {
             case .off:
                 return nil
             case .light:
                 maxAllowedCost = len <= 4 ? 0.88 : 1.15
-                freqScale = 0.036
-                freqCap = 0.36
                 allowEdit2 = false
             case .balanced:
                 maxAllowedCost = len <= 4 ? 1.10 : 1.65
-                freqScale = 0.044
-                freqCap = 0.48
                 allowEdit2 = false
             case .aggressive:
                 maxAllowedCost = len <= 4 ? 1.48 : 2.15
-                freqScale = 0.056
-                freqCap = 0.62
                 allowEdit2 = len >= 5 && len <= 15
             }
 
@@ -427,7 +429,7 @@ public final class AutocorrectEngine: Sendable {
 
                 @inline(__always)
                 func evaluateCandidate(_ idx: Int, maxRank: Int = Int.max) {
-                    guard idx < maxRank else { return }
+                    guard idx < maxRank, freqBoosts[idx] >= 0 else { return }
                     let candStart = Int(offsets[idx])
                     let candLen = Int(lengths[idx])
                     // Cheap length-diff filter before computing edit distance.
@@ -438,8 +440,7 @@ public final class AutocorrectEngine: Sendable {
                         b: arenaBase + candStart, bLen: candLen
                     )
                     guard cost <= maxAllowedCost else { return }
-                    let scaledBoost = min(freqCap, freqBoosts[idx] * (freqScale / 0.042))
-                    let score = cost - scaledBoost
+                    let score = cost - freqBoosts[idx] * 3
                     if score < bestScore {
                         bestScore = score
                         bestIdx = idx
@@ -484,7 +485,16 @@ public final class AutocorrectEngine: Sendable {
                     probeDeletes(hash: delHash, maxHits: intensity == .aggressive ? 16 : 10)
                 }
 
-                // (c) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
+                // (c) SymSpell LookupCompound-style missing-space splitting for lowercase words only when
+                //     no single-word correction was found (keeps proper nouns and typos intact).
+                //     Runs before the distance-2 sweep, which would delete one of the two words.
+                if bestIdx < 0 && !hasUpper && len >= 4 && len <= 16 && intensity != .light {
+                    if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
+                        return split == rawWord || isProtected(rawWord) ? nil : split
+                    }
+                }
+
+                // (d) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
                 //     against our existing exact + delete-1 tables (restricted to top 10,000 common English words).
                 if allowEdit2 && (bestIdx < 0 || bestScore > 1.15) {
                     for s1 in 0..<(len - 1) {
@@ -502,29 +512,14 @@ public final class AutocorrectEngine: Sendable {
                     }
                 }
 
-                // (d) Peter Norvig edits1 fallback for rare words ranked 16k...25k (adjacent transpositions &
-                //     single-character substitutions directly against exactTable — zero extra RAM!).
-                if bestIdx < 0 && intensity != .light && len >= 4 {
-                    if let norvig = findNorvigTransposition(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
-                        let preserved = applyCase(of: rawWord, to: norvig)
-                        return preserved == rawWord ? nil : preserved
-                    }
-                }
-
-                // (e) SymSpell LookupCompound-style missing-space splitting for lowercase words only when
-                //     no single-word correction was found (keeps proper nouns and typos intact).
-                if bestIdx < 0 && !hasUpper && len >= 4 && len <= 16 && intensity != .light {
-                    if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
-                        return split == rawWord ? nil : split
-                    }
-                }
-
                 guard bestIdx >= 0 else { return nil }
                 let start = Int(offsets[bestIdx])
                 let count = Int(lengths[bestIdx])
-                let bestWord = String(decoding: arenaPtr[start..<(start + count)], as: UTF8.self)
+                var bestWord = String(decoding: arenaPtr[start..<(start + count)], as: UTF8.self)
+                // The list holds bare "cant" and "whats", so finish the job for typos of contractions.
+                if !Self.literalWords.contains(bestWord) { bestWord = Self.commonFixes[bestWord] ?? bestWord }
                 let preserved = applyCase(of: rawWord, to: bestWord)
-                return preserved == rawWord ? nil : preserved
+                return preserved == rawWord || isProtected(rawWord) ? nil : preserved
             }
         }
     }
@@ -542,8 +537,8 @@ public final class AutocorrectEngine: Sendable {
         for split in 2...(length - 2) {
             let leftBuf = UnsafeBufferPointer(start: bytes, count: split)
             let rightBuf = UnsafeBufferPointer(start: bytes + split, count: length - split)
-            guard let lIdx = findExactIndex(leftBuf), lIdx < maxRank,
-                  let rIdx = findExactIndex(rightBuf), rIdx < maxRank else {
+            guard let lIdx = findExactIndex(leftBuf), lIdx < maxRank, freqBoosts[lIdx] >= 0,
+                  let rIdx = findExactIndex(rightBuf), rIdx < maxRank, freqBoosts[rIdx] >= 0 else {
                 continue
             }
             // Prefer splits where BOTH halves are very common (lower combined rank).
@@ -562,23 +557,6 @@ public final class AutocorrectEngine: Sendable {
         let leftStr = String(decoding: UnsafeBufferPointer(start: arenaBase + lStart, count: lLen), as: UTF8.self)
         let rightStr = String(decoding: UnsafeBufferPointer(start: arenaBase + rStart, count: rLen), as: UTF8.self)
         return "\(leftStr) \(rightStr)"
-    }
-
-    /// Peter Norvig `edits1` transposition fallback covering rare words (rank 16k...25k) outside the delete-1 index.
-    private func findNorvigTransposition(bytes: UnsafePointer<UInt8>, length: Int, arenaBase: UnsafePointer<UInt8>) -> String? {
-        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: length) { buf -> String? in
-            for i in 0..<length { buf[i] = bytes[i] }
-            for i in 0..<(length - 1) where buf[i] != buf[i + 1] {
-                buf.swapAt(i, i + 1)
-                if let idx = findExactIndex(UnsafeBufferPointer(start: buf.baseAddress, count: length)) {
-                    let start = Int(offsets[idx])
-                    let count = Int(lengths[idx])
-                    return String(decoding: UnsafeBufferPointer(start: arenaBase + start, count: count), as: UTF8.self)
-                }
-                buf.swapAt(i, i + 1)
-            }
-            return nil
-        }
     }
 
     @inline(__always)
@@ -675,33 +653,6 @@ public final class AutocorrectEngine: Sendable {
         return lo
     }
 
-    @inline(__always)
-    private static func existsInArena(
-        hash: UInt64,
-        bytes: UnsafeBufferPointer<UInt8>,
-        exact: [UInt64],
-        arena: [UInt8],
-        offsets: [UInt32],
-        lengths: [UInt8]
-    ) -> Bool {
-        let loKey = hash << 16
-        let hiKey = loKey | 0xFFFF
-        guard let base = bytes.baseAddress else { return false }
-        for entry in exact where entry >= loKey && entry <= hiKey {
-            let idx = Int(entry & 0xFFFF)
-            if Int(lengths[idx]) == bytes.count {
-                let start = Int(offsets[idx])
-                var matched = true
-                for k in 0..<bytes.count where arena[start + k] != base[k] {
-                    matched = false
-                    break
-                }
-                if matched { return true }
-            }
-        }
-        return false
-    }
-
     // MARK: - 48-bit FNV-1a Hash (Zero Allocation)
     @inline(__always)
     private static func fnv1a48(_ bytes: UnsafeBufferPointer<UInt8>) -> UInt64 {
@@ -757,7 +708,7 @@ public final class AutocorrectEngine: Sendable {
         if let first = original.first, first.isUppercase {
             return replacement.prefix(1).uppercased() + replacement.dropFirst()
         }
-        return replacement.lowercased()
+        return replacement
     }
 
     // MARK: - Zero-Allocation QWERTY-Weighted Damerau-Levenshtein (3 Rolling Rows)
@@ -788,12 +739,13 @@ public final class AutocorrectEngine: Sendable {
                     let bj = b[j - 1]
                     let subCost: Float = (ai == bj) ? 0.0 : keyDistance(ai, bj)
                     var best = min(
-                        rowPrev1[j] + 1.0,
-                        rowCurr[j - 1] + 1.0,
+                        // Extra letter, then missing letter. Doubling slips are the cheapest of each.
+                        rowPrev1[j] + (i > 1 && ai == aiPrev ? 0.5 : 0.8),
+                        rowCurr[j - 1] + (j > 1 && bj == b[j - 2] ? 0.5 : 0.65),
                         rowPrev1[j - 1] + subCost
                     )
                     if i > 1 && j > 1 && ai == b[j - 2] && aiPrev == bj {
-                        let trans = rowPrev2[j - 2] + 0.72
+                        let trans = rowPrev2[j - 2] + 0.5
                         if trans < best { best = trans }
                     }
                     rowCurr[j] = best
@@ -818,7 +770,44 @@ public final class AutocorrectEngine: Sendable {
         return qwertyDist[ia * 26 + ib]
     }
 
+    /// Completes `prefix` from the full list, most frequent first.
+    public func completions(of prefix: String, limit: Int) -> [String] {
+        let bytes = Array(prefix.utf8)
+        guard limit > 0, bytes.count >= 2 else { return [] }
+        var out: [String] = []
+        for i in offsets.indices where Int(lengths[i]) > bytes.count && freqBoosts[i] >= 0 {
+            let start = Int(offsets[i])
+            guard arena[start] == bytes[0], arena[start..<(start + bytes.count)].elementsEqual(bytes) else { continue }
+            let word = String(decoding: arena[start..<(start + Int(lengths[i]))], as: UTF8.self)
+            // "didn" and "dont" are in the list, but should be offered as "didn't" and "don't".
+            out.append(Self.commonFixes[word] ?? word)
+            if out.count == limit { break }
+        }
+        return out
+    }
+
     // MARK: - Contractions & High-Frequency Typos
+    /// Contractions without their apostrophe that are also ordinary words.
+    private static let literalWords: Set<String> = ["id", "ill", "lets"]
+
+    /// Explicit, abusive or sensitive words that must not replace what someone typed.
+    /// Typing them on purpose still works, and a swipe only yields them when no other word fits.
+    static let neverSuggested: Set<String> = [
+        "anal", "anus", "arse", "ass", "asses", "asshole", "assholes", "bastard", "bastards", "bitch", "bitches",
+        "bitching", "blowjob", "blowjobs", "boner", "boob", "boobs", "bullshit", "chink", "clit", "clitoris", "cock",
+        "cocks", "cocksucker", "coon", "crap", "cum", "cumming", "cums", "cumshot", "cumshots", "cunt", "cunts",
+        "damn", "dick", "dickhead", "dicks", "dildo", "dildos", "dyke", "ejaculation", "erection", "erections", "fag", "faggot", "fags",
+        "fuck", "fucked", "fucker", "fuckers", "fuckin", "fucking", "fucks", "gangbang", "gay", "genitals", "gook",
+        "goddamn", "handjob", "handjobs", "hell", "hentai", "homo", "hooker", "hookers", "horny", "incest", "jizz", "kike",
+        "masturbate", "masturbating", "masturbation", "milf", "milfs", "molest", "motherfucker", "motherfucking", "negro",
+        "nigga", "niggas", "nigger", "niggers", "nipple", "nipples", "nude", "nudes", "orgasm", "orgasms", "orgies", "orgy", "paki",
+        "pedo", "pedophile", "penis", "piss", "pissed", "pissing", "porn", "porno", "pornographic", "pornography", "prick", "pubic",
+        "pussies", "pussy", "rape", "raped", "rapes", "raping", "rapist", "retard", "retarded", "rectum", "scrotum", "semen", "sex",
+        "sexual", "sexy", "shit", "shits", "shitty", "slut", "sluts", "slutty", "sodomy", "spic", "sperm", "suicide", "testicles", "threesome",
+        "threesomes", "tit", "tits", "titties", "titty", "tranny", "twat", "upskirt", "vagina", "vaginal", "viagra", "voyeur",
+        "vulva", "wank", "wanker", "whore", "whores", "xxx"
+    ]
+
     private static let commonFixes: [String: String] = [
         "i": "I", "im": "I'm", "ive": "I've", "ill": "I'll", "id": "I'd",
         "dont": "don't", "didnt": "didn't", "doesnt": "doesn't",
@@ -849,7 +838,25 @@ public final class AutocorrectEngine: Sendable {
         "suprise": "surprise", "truely": "truly", "useing": "using", "wierd": "weird", "writting": "writing",
         "bueatiful": "beautiful", "alot": "a lot", "ofcourse": "of course", "thankyou": "thank you",
         "inthe": "in the", "onthe": "on the", "tothe": "to the", "cantwait": "can't wait",
-        "idont": "I don't", "didntknow": "didn't know"
+        "idont": "I don't", "didntknow": "didn't know",
+        "i'm": "I'm", "i've": "I've", "i'll": "I'll", "i'd": "I'd", "icant": "I can't",
+        "itll": "it'll", "thatll": "that'll", "theyll": "they'll", "youll": "you'll", "youd": "you'd",
+        "theyd": "they'd", "hed": "he'd", "whod": "who'd", "wheres": "where's", "whens": "when's",
+        "hows": "how's", "whys": "why's", "aint": "ain't", "yall": "y'all", "mustnt": "mustn't",
+        "neednt": "needn't", "mightnt": "mightn't", "couldve": "could've", "wouldve": "would've",
+        "shouldve": "should've", "mightve": "might've", "mustve": "must've", "didn": "didn't",
+        "oclock": "o'clock", "maam": "ma'am", "dosent": "doesn't", "dosnt": "doesn't",
+        "forthe": "for the", "bythe": "by the", "onmy": "on my", "inmy": "in my", "tobe": "to be",
+        "itis": "it is", "willbe": "will be", "canyou": "can you", "allof": "all of", "howare": "how are",
+        "infact": "in fact", "aswell": "as well", "aslong": "as long", "ihave": "I have", "iwill": "I will",
+        "ithink": "I think", "iwas": "I was", "alittle": "a little", "afew": "a few", "noone": "no one",
+        "tommorow": "tomorrow", "tommorro": "tomorrow", "definetly": "definitely", "defiantely": "definitely",
+        "neccesary": "necessary", "basicly": "basically", "becuz": "because", "dissapear": "disappear",
+        "dissapoint": "disappoint", "dissapointed": "disappointed", "restaraunt": "restaurant",
+        "wensday": "Wednesday", "accidently": "accidentally", "camoflage": "camouflage", "mispell": "misspell",
+        "occurance": "occurrence", "beggining": "beginning", "reccomended": "recommended",
+        "maintainance": "maintenance", "happend": "happened", "prolly": "probably", "fourty": "forty",
+        "collegue": "colleague"
     ]
 
     private static let extraValidWords: [String] = [
@@ -866,6 +873,19 @@ public final class AutocorrectEngine: Sendable {
         "ok", "okay", "yeah", "yep", "nope", "nah", "lol", "lmao", "brb", "tbh", "imo", "idk",
         "omg", "bro", "brother", "dude", "yo", "hey", "hi", "hiya", "vibecoded", "vibe", "repo",
         "commit", "push", "pull", "branch", "merge", "fork", "pr", "screenshots", "wifi", "bluetooth",
-        "emoji", "emojis", "spacebar", "backspace", "unpinned"
+        "emoji", "emojis", "spacebar", "backspace", "unpinned",
+        // The bundled list has mostly British spellings, so add the common American ones.
+        "mom", "moms", "math", "favorite", "favorites", "favorited", "theater", "theaters", "traveled", "traveling",
+        "traveler", "travelers", "canceled", "canceling", "analyze", "analyzed", "analyzing", "offense", "defense",
+        "aluminum", "cozy", "plow", "airplane", "airplanes", "donut", "donuts", "jewelry", "pajamas", "mustache",
+        "neighbor", "neighbors", "neighborhood", "labeled", "modeling", "fulfill", "skeptical", "maneuver", "esophagus",
+        "embarrass", "harass", "exaggerate", "misspelled", "misspell", "pastime", "occurrence", "camouflage",
+        // Chat words the list lacks.
+        "yay", "aww", "ugh", "hmm", "haha", "btw", "fyi", "aws", "yass", "lil", "whoops", "covid", "meme", "memes",
+        "taco", "tacos", "pizzas", "cringe", "vibes", "selfie", "selfies", "texted", "hugged", "vlog", "vlogs",
+        "gif", "gifs", "lmfao", "rofl", "smh", "ngl", "nvm", "irl", "dms", "fomo", "yolo", "sus", "bff", "bae", "meh",
+        "cuz", "bruh", "vibing", "pls", "ppl", "msg", "vid", "vids", "omfg", "idc", "ily", "hbu", "hmu", "imho", "afk",
+        "ofc", "obv", "rly", "okey", "geez", "jeez", "phew", "imma", "finna", "tryna", "lotta", "coulda", "woulda",
+        "shoulda", "bougie", "crypto", "stoked", "hyped", "wifey", "haha", "yikes", "argh", "grr", "shh", "psst"
     ]
 }
