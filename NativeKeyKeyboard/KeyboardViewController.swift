@@ -85,7 +85,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         var initialKey: KeyboardGlassKeyView
         var currentKey: KeyboardGlassKeyView
         let startPoint: CGPoint
-        let document: UUID
+        let document: UUID?
         var lastPoint: CGPoint
         var points: [CGPoint]
         var mode: TouchMode = .pending
@@ -94,7 +94,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         var lastScrubX: CGFloat
         var committed = false
 
-        init(id: ObjectIdentifier, key: KeyboardGlassKeyView, point: CGPoint, document: UUID) {
+        init(id: ObjectIdentifier, key: KeyboardGlassKeyView, point: CGPoint, document: UUID?) {
             self.id = id
             self.document = document
             self.initialKey = key
@@ -983,9 +983,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         cachedTraitsDocID = nil
     }
 
-    private func refreshFieldTraitsIfNeeded() {
+    /// Safely reads `UITextDocumentProxy.documentIdentifier`.
+    /// Apple declares `documentIdentifier` as non-null `UUID` in Swift, yet UIKit can return `nil`
+    /// during Spotlight and rapid focus transitions — calling the Swift getter directly crashes with
+    /// `EXC_BREAKPOINT` inside `UUID._unconditionallyBridgeFromObjectiveC(nil)`.
+    private func safeDocumentID(of proxy: UITextDocumentProxy) -> UUID? {
+        let sel = NSSelectorFromString("documentIdentifier")
+        guard let obj = proxy as? NSObject,
+              obj.responds(to: sel),
+              let result = obj.perform(sel)?.takeUnretainedValue() else {
+            return nil
+        }
+        return result as? UUID
+    }
+
+    private func refreshFieldTraitsIfNeeded(docID knownDocID: UUID? = nil) {
         let proxy = textDocumentProxy
-        let docID = proxy.documentIdentifier
+        guard let docID = knownDocID ?? safeDocumentID(of: proxy) else {
+            cachedTraitsDocID = nil
+            cachedAutocorrectAllowed = false
+            return
+        }
         guard cachedTraitsDocID != docID else { return }
         cachedTraitsDocID = docID
         cachedAutocapType = proxy.autocapitalizationType ?? .sentences
@@ -1022,7 +1040,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             guard adaptive, currentPage == .letters,
                   settings.effectiveAutocorrectIntensity != .off,
                   let engine = autocorrectEngine,
-                  shadowDocumentID == textDocumentProxy.documentIdentifier,
+                  let docID = safeDocumentID(of: textDocumentProxy),
+                  shadowDocumentID == docID,
                   isAutocorrectAllowedForField() else { return nil }
             let prefix = SuggestionEngine.extractCurrentWord(from: shadowBefore)
             return prefix.isEmpty ? nil : engine.nextLetterPriors(after: prefix)
@@ -1067,7 +1086,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let point = touch.location(in: keysSurface)
             guard let key = nearestKey(to: point, adaptive: currentPage == .letters) else { continue }
 
-            let session = TouchSession(id: ObjectIdentifier(touch), key: key, point: point, document: textDocumentProxy.documentIdentifier)
+            let session = TouchSession(id: ObjectIdentifier(touch), key: key, point: point, document: safeDocumentID(of: textDocumentProxy))
             activeSessions[session.id] = session
             key.setPressed(true)
 
@@ -1268,7 +1287,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 let repeatFired = session.backspaceRepeatFired
                 if backspaceOwner == id { stopBackspaceRepeat() }
                 // Focus may have moved to another field while the key was held.
-                if !repeatFired, session.document == textDocumentProxy.documentIdentifier {
+                if !repeatFired, let docID = safeDocumentID(of: textDocumentProxy), session.document == docID {
                     performBackspace()
                 }
 
@@ -1342,7 +1361,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         switch key.spec.kind {
         case .character(let text):
             insertKeyText(text)
-            typedWordDocument = textDocumentProxy.documentIdentifier
+            typedWordDocument = safeDocumentID(of: textDocumentProxy)
             if shiftState == .shifted {
                 setShiftStateInPlace(.lowercase)
             }
@@ -1419,9 +1438,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
               textDocumentProxy.documentContextAfterInput?.first?.isLetter != true else {
             return false
         }
-        let docID = textDocumentProxy.documentIdentifier
+        let docID = safeDocumentID(of: textDocumentProxy)
         let hostBefore = textDocumentProxy.documentContextBeforeInput
-        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (shadowDocumentID == docID ? shadowBefore : "")
+        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (docID != nil && shadowDocumentID == docID ? shadowBefore : "")
         guard let currentWord = AutocorrectEngine.candidate(in: before) else {
             return false
         }
@@ -1429,7 +1448,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if let pending = pendingAutocorrect, pending.original == currentWord {
             fix = pending.corrected
         } else {
-            guard typedWordDocument == docID else { return false }
+            guard let docID, typedWordDocument == docID else { return false }
             fix = autocorrection(for: currentWord, in: before, intensity: autoIntensity)
         }
         // "i." may be the start of "i.e.", so leave it alone.
@@ -1488,9 +1507,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         guard let word = candidates.first else { return }
 
         // Insert leading space automatically when continuing after a word, correcting that word first.
-        let docID = textDocumentProxy.documentIdentifier
+        let docID = safeDocumentID(of: textDocumentProxy)
         let hostBefore = textDocumentProxy.documentContextBeforeInput
-        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (shadowDocumentID == docID ? shadowBefore : "")
+        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (docID != nil && shadowDocumentID == docID ? shadowBefore : "")
         let needsSpace = needsSpaceBeforeWord(in: before) && !applyPendingAutocorrect(trailing: " ")
         insertText((needsSpace ? " " : "") + word)
         swipedWord = word
@@ -1526,7 +1545,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let before = proxy.documentContextBeforeInput
         guard before != nil || !proxy.hasText else { return (nil, nil, nil) }
         let after = proxy.documentContextAfterInput
-        let docID = proxy.documentIdentifier
+        guard let docID = safeDocumentID(of: proxy) else {
+            return (nil, before, after)
+        }
         if updateShadow {
             syncShadowBefore(before, document: docID)
         }
@@ -1707,7 +1728,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func startBackspaceRepeat(for id: ObjectIdentifier) {
         stopBackspaceRepeat()
         backspaceOwner = id
-        let document = textDocumentProxy.documentIdentifier
+        let document = safeDocumentID(of: textDocumentProxy)
         backspaceTask = Task { @MainActor [weak self] in
             var ticks = 0
             while !Task.isCancelled {
@@ -1715,7 +1736,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 try? await Task.sleep(for: .milliseconds(ticks == 0 ? 440 : 80))
                 guard !Task.isCancelled, let self, self.backspaceOwner == id,
                       let live = self.activeSessions[id], live.mode == .backspaceRepeat,
-                      self.textDocumentProxy.documentIdentifier == document else { return }
+                      let document, self.safeDocumentID(of: self.textDocumentProxy) == document else { return }
                 ticks += 1
                 live.backspaceRepeatFired = true
                 self.performBackspace()
@@ -1736,9 +1757,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         guard textDocumentProxy.selectedText?.isEmpty != false else { return false }
         validateHistory()
         let snap = readEditSnapshot(updateShadow: false)
+        let docID = safeDocumentID(of: textDocumentProxy)
         let before = (snap.before?.isEmpty == false)
             ? (snap.before ?? "")
-            : ((shadowDocumentID == textDocumentProxy.documentIdentifier) ? shadowBefore : "")
+            : ((docID != nil && shadowDocumentID == docID) ? shadowBefore : "")
         guard !before.isEmpty else { return false }
 
         let stops = BackspaceScrubBarView.buildStops(for: before)
@@ -1750,7 +1772,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         session.mode = .backspaceScrub
         session.initialKey.setPressed(false)
         backspaceScrubState = BackspaceScrubState(
-            documentID: textDocumentProxy.documentIdentifier,
+            documentID: docID,
             beforeText: before,
             stops: stops,
             row: scrubRow
@@ -1861,7 +1883,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
 
         guard commit, let state, state.selectedDeleteCount > 0,
-              textDocumentProxy.documentIdentifier == state.documentID else { return }
+              let currentDocID = safeDocumentID(of: textDocumentProxy),
+              currentDocID == state.documentID else { return }
 
         let chars = Array(state.beforeText)
         let count = min(state.selectedDeleteCount, chars.count)
@@ -1921,10 +1944,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func refreshSuggestions() {
         pendingAutocorrect = nil
-        let docID = textDocumentProxy.documentIdentifier
         let snap = readEditSnapshot(updateShadow: false)
-        if shadowDocumentID != docID || snap.before?.isEmpty == false || !textDocumentProxy.hasText {
-            syncShadowBefore(snap.before, document: docID)
+        let docID = snap.context?.document ?? safeDocumentID(of: textDocumentProxy)
+        if let docID {
+            refreshFieldTraitsIfNeeded(docID: docID)
+            if shadowDocumentID != docID || snap.before?.isEmpty == false || !textDocumentProxy.hasText {
+                syncShadowBefore(snap.before, document: docID)
+            }
         }
         if !isShiftManual && currentPage == .letters && shiftState != .capsLocked {
             updateAutoCapitalization(usingBefore: snap.before ?? "")
