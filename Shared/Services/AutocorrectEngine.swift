@@ -193,7 +193,7 @@ public final class AutocorrectEngine: @unchecked Sendable {
         "tommorow": "tomorrow", "tomorow": "tomorrow", "mornign": "morning",
         "alwyas": "always", "alwasy": "always", "proably": "probably", "probally": "probably",
         "probbaly": "probably", "relaly": "really", "realy": "really", "raelly": "really",
-        "acutally": "actually", "actualy": "actually", "untill": "until", "wich": "which",
+        "acutally": "actually", "actualy": "actually", "untill": "until",
         "godo": "good", "goood": "good", "gona": "gonna", "wana": "wanna",
         "thnaks": "thanks", "thansk": "thanks", "thanx": "thanks", "pls": "please",
         "plz": "please", "sory": "sorry", "sorr": "sorry", "helo": "hello",
