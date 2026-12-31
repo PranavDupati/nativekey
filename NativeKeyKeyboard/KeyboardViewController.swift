@@ -872,15 +872,47 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 continue
             }
 
-            // Check DOWN-FLICK for quick numbers/symbols (works on BOTH iPhone & iPad!).
-            // Tuned threshold prevents accidental flicks during fast downward thumb taps.
+            // SWIPE TYPING takes priority whenever the finger travels laterally across keys —
+            // including promoting out of an accidental `.flick` if a downward swipe curves sideways!
+            let swipeStartThreshold = max(36.0, averageLetterKeyWidth * 1.02)
+            let lateralCancelThreshold = max(18.0, averageLetterKeyWidth * 0.54)
+            let hoveredKey = nearestKey(to: point)
+            let crossedOtherKey = (hoveredKey != nil && hoveredKey !== session.initialKey)
+
+            if currentPage == .letters, case .character = session.initialKey.spec.kind {
+                if session.mode == .swipe {
+                    session.points.append(point)
+                    renderSwipeTrail(points: session.points)
+                    continue
+                }
+
+                // Promote pending OR accidental downward flick into swipe as soon as the finger
+                // sweeps sideways across keys (fixes "the", "you", "that", etc. inserting digits!).
+                let shouldPromoteFromFlick = (session.mode == .flick) &&
+                    (abs(dx) > lateralCancelThreshold || totalDist > swipeStartThreshold * 1.25)
+                let shouldStartSwipe = (session.mode == .pending) && totalDist > swipeStartThreshold && crossedOtherKey
+
+                if shouldPromoteFromFlick || shouldStartSwipe {
+                    session.mode = .swipe
+                    session.flickTriggered = false
+                    session.initialKey.resetFlick(committed: false)
+                    if longPressOwner == id { cancelLongPress() }
+                    hideCallout()
+                    session.initialKey.setPressed(false)
+                    session.points = [session.startPoint, point]
+                    renderSwipeTrail(points: session.points)
+                    continue
+                }
+            }
+
+            // Check STRICT VERTICAL DOWN-FLICK for quick numbers/symbols (works on BOTH iPhone & iPad!).
             if session.mode == .pending || session.mode == .flick {
                 if session.initialKey.spec.flickLabel != nil,
-                   dy > 14 && dy > abs(dx) * 1.35 {
+                   dy > 14 && abs(dx) < lateralCancelThreshold && dy > abs(dx) * 1.85 {
                     session.mode = .flick
                     if longPressOwner == id { cancelLongPress() }
                     hideCallout()
-                    let progress = max(0, min(1, (dy - 6) / 22.0))
+                    let progress = max(0, min(1, (dy - 8) / 20.0))
                     session.initialKey.setFlickProgress(progress)
                     if dy > 22 && !session.flickTriggered {
                         session.flickTriggered = true
@@ -892,43 +924,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 }
             }
 
-            // Check SWIPE TYPING (letters page only — requires traveling clearly past 1 key width
-            // into another key so fast diagonal thumb taps are NEVER dropped as aborted swipes!).
-            let swipeStartThreshold = max(40.0, averageLetterKeyWidth * 1.12)
+            // Small slide while still tapping — follow hovered key with slight interior hysteresis
+            // so touching near a border doesn't jitter between neighboring letters.
             if currentPage == .letters,
-               case .character = session.initialKey.spec.kind {
-                let hoveredKey = nearestKey(to: point)
-                let crossedOtherKey = (hoveredKey != nil && hoveredKey !== session.initialKey)
-                if session.mode == .swipe || (session.mode == .pending && totalDist > swipeStartThreshold && crossedOtherKey) {
-                    if session.mode != .swipe {
-                        session.mode = .swipe
-                        if longPressOwner == id { cancelLongPress() }
-                        hideCallout()
-                        session.initialKey.setPressed(false)
+               case .character = session.initialKey.spec.kind,
+               session.mode == .pending,
+               let hovered = hoveredKey,
+               hovered !== session.currentKey,
+               let idx = keyViews.firstIndex(where: { $0 === hovered }) {
+                switch hovered.spec.kind {
+                case .character, .comma, .period:
+                    let innerRect = cachedKeyRects[idx].insetBy(dx: 4, dy: 4)
+                    if innerRect.contains(point) {
+                        session.currentKey.setPressed(false)
+                        session.currentKey = hovered
+                        hovered.setPressed(true)
+                        showCallout(for: hovered, showFlickHint: hovered.spec.flickLabel)
                     }
-                    session.points.append(point)
-                    renderSwipeTrail(points: session.points)
-                    continue
-                }
-
-                // Small slide while still tapping — follow hovered key with slight interior hysteresis
-                // so touching near a border doesn't jitter between neighboring letters.
-                if session.mode == .pending,
-                   let hovered = hoveredKey,
-                   hovered !== session.currentKey,
-                   let idx = keyViews.firstIndex(where: { $0 === hovered }) {
-                    switch hovered.spec.kind {
-                    case .character, .comma, .period:
-                        let innerRect = cachedKeyRects[idx].insetBy(dx: 4, dy: 4)
-                        if innerRect.contains(point) {
-                            session.currentKey.setPressed(false)
-                            session.currentKey = hovered
-                            hovered.setPressed(true)
-                            showCallout(for: hovered, showFlickHint: hovered.spec.flickLabel)
-                        }
-                    default:
-                        break
-                    }
+                default:
+                    break
                 }
             }
         }
@@ -944,7 +958,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if longPressOwner == id { cancelLongPress() }
             session.currentKey.setPressed(false)
             session.initialKey.setPressed(false)
-            session.initialKey.setFlickProgress(0)
+            let committedFlick = (session.mode == .flick && session.flickTriggered)
+            session.initialKey.resetFlick(committed: committedFlick)
 
             if session.committed {
                 didMutate = true

@@ -14,6 +14,9 @@ final class KeyboardGlassKeyView: UIView {
     private var isActiveModifier: Bool = false
     private var hasFlickLabel: Bool = false
     private var flickProgress: CGFloat = 0
+    private var flickColor: UIColor = .white
+    private var restFlickColor: UIColor = .white
+    private var flickResetGeneration: Int = 0
 
     init(spec: KeySpec) {
         self.spec = spec
@@ -84,18 +87,36 @@ final class KeyboardGlassKeyView: UIView {
     }
 
     /// Updates flick visuals directly without triggering a synchronous layout pass during 120 Hz drags.
+    /// Mimics native iPadOS: the secondary glyph is rendered at full letter font size (scaled down at rest
+    /// for razor-sharp pixels) and glides down to replace the main letter as it fades completely out.
     private func applyFlickGeometry() {
         let isCompact = bounds.height < 48
-        let drop = flickProgress * (bounds.height * 0.28)
-        flickLabelView.font = .systemFont(ofSize: isCompact ? 9.5 : 11.5, weight: .regular)
-        flickLabelView.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: isCompact ? 11 : 14)
-        flickLabelView.center = CGPoint(x: bounds.width * 0.5, y: (isCompact ? 8.0 : 11.0) + drop)
-        let scale = 1.0 + flickProgress * 0.55
-        flickLabelView.transform = CGAffineTransform(scaleX: scale, y: scale)
-        flickLabelView.alpha = 0.48 + flickProgress * 0.52
+        let fullFontSize: CGFloat = isCompact ? 20.5 : 22.0
+        let restScale: CGFloat = isCompact ? 0.46 : 0.52
+        let restCenterY: CGFloat = isCompact ? 8.5 : 11.5
+        let activeCenterY: CGFloat = bounds.height * 0.46
+        let p = flickProgress
 
-        titleLabel.frame = CGRect(x: 2, y: bounds.height * (isCompact ? 0.26 : 0.29) + drop * 0.5, width: bounds.width - 4, height: bounds.height * 0.66)
-        titleLabel.alpha = max(0.18, 1.0 - flickProgress * 0.78)
+        flickLabelView.font = .systemFont(ofSize: fullFontSize, weight: .regular)
+        flickLabelView.bounds = CGRect(x: 0, y: 0, width: bounds.width, height: fullFontSize + 6)
+        flickLabelView.center = CGPoint(
+            x: bounds.width * 0.5,
+            y: restCenterY + (activeCenterY - restCenterY) * p
+        )
+        let scale = restScale + (1.0 - restScale) * p
+        flickLabelView.transform = CGAffineTransform(scaleX: scale, y: scale)
+        flickLabelView.textColor = (p > 0.35) ? flickColor : restFlickColor
+        flickLabelView.alpha = 1.0
+
+        let titleBaseY: CGFloat = bounds.height * (isCompact ? 0.26 : 0.29)
+        titleLabel.frame = CGRect(
+            x: 2,
+            y: titleBaseY + p * (bounds.height * 0.20),
+            width: bounds.width - 4,
+            height: bounds.height * 0.66
+        )
+        // Completely fade out the main letter (matching native iPadOS frames) so only the promoted glyph shows.
+        titleLabel.alpha = max(0.0, 1.0 - p * 1.45)
     }
 
     func apply(
@@ -171,9 +192,33 @@ final class KeyboardGlassKeyView: UIView {
 
     func setFlickProgress(_ progress: CGFloat) {
         let clamped = max(0, min(1, progress))
+        flickResetGeneration += 1
         guard clamped != flickProgress else { return }
         flickProgress = clamped
         if hasFlickLabel {
+            applyFlickGeometry()
+        }
+    }
+
+    /// Snaps the keycap back from a flick state. When `committed` is true, briefly holds the
+    /// promoted glyph in the center before easing back to the resting letter — matching iPadOS.
+    func resetFlick(committed: Bool) {
+        guard hasFlickLabel, flickProgress > 0 else { return }
+        flickResetGeneration += 1
+        let gen = flickResetGeneration
+
+        if committed {
+            flickProgress = 1.0
+            applyFlickGeometry()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
+                guard let self, self.flickResetGeneration == gen else { return }
+                UIView.animate(withDuration: 0.16, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                    self.flickProgress = 0
+                    self.applyFlickGeometry()
+                }
+            }
+        } else {
+            flickProgress = 0
             applyFlickGeometry()
         }
     }
@@ -217,7 +262,9 @@ final class KeyboardGlassKeyView: UIView {
                     : UIColor.white.withAlphaComponent(0.24)
                 fgColor = UIColor.white.withAlphaComponent(0.98)
             }
-            flickLabelView.textColor = UIColor.white.withAlphaComponent(0.54)
+            flickColor = UIColor.white.withAlphaComponent(0.98)
+            restFlickColor = UIColor.white.withAlphaComponent(0.54)
+            flickLabelView.textColor = (flickProgress > 0.35) ? flickColor : restFlickColor
             layer.shadowOpacity = 0.0
         } else {
             if spec.isAccent {
@@ -239,7 +286,9 @@ final class KeyboardGlassKeyView: UIView {
                     : UIColor.white.withAlphaComponent(0.92)
                 fgColor = UIColor(white: 0.06, alpha: 0.96)
             }
-            flickLabelView.textColor = UIColor.black.withAlphaComponent(0.45)
+            flickColor = UIColor(white: 0.06, alpha: 0.96)
+            restFlickColor = UIColor.black.withAlphaComponent(0.45)
+            flickLabelView.textColor = (flickProgress > 0.35) ? flickColor : restFlickColor
             layer.shadowOpacity = 0.14
             layer.shadowColor = UIColor.black.cgColor
             layer.shadowOffset = CGSize(width: 0, height: 1)
