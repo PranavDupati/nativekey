@@ -1,0 +1,177 @@
+import UIKit
+
+@MainActor
+protocol EmojiDrawerDelegate: AnyObject {
+    func emojiDrawerDidSelect(_ emoji: String)
+    func emojiDrawerDidTapBackspace()
+    func emojiDrawerDidClose()
+}
+
+final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+    weak var delegate: EmojiDrawerDelegate?
+
+    private let categoryStack = UIStackView()
+    private let collectionView: UICollectionView
+    private var selectedCategoryIndex = 0
+    private var isDarkTheme = true
+
+    private var currentEmojis: [String] {
+        EmojiCatalog.categories[selectedCategoryIndex].emojis
+    }
+
+    override init(frame: CGRect) {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumInteritemSpacing = 4
+        layout.minimumLineSpacing = 6
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        super.init(frame: frame)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    private func setup() {
+        backgroundColor = .clear
+
+        let header = UIView()
+        header.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(header)
+
+        let abcButton = UIButton(type: .system)
+        abcButton.setTitle("ABC", for: .normal)
+        abcButton.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        abcButton.translatesAutoresizingMaskIntoConstraints = false
+        abcButton.addAction(UIAction { [weak self] _ in
+            self?.delegate?.emojiDrawerDidClose()
+        }, for: .touchUpInside)
+        header.addSubview(abcButton)
+
+        categoryStack.axis = .horizontal
+        categoryStack.spacing = 8
+        categoryStack.distribution = .fillEqually
+        categoryStack.translatesAutoresizingMaskIntoConstraints = false
+        header.addSubview(categoryStack)
+
+        let deleteButton = UIButton(type: .system)
+        deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
+        deleteButton.translatesAutoresizingMaskIntoConstraints = false
+        deleteButton.addAction(UIAction { [weak self] _ in
+            self?.delegate?.emojiDrawerDidTapBackspace()
+        }, for: .touchUpInside)
+        header.addSubview(deleteButton)
+
+        collectionView.backgroundColor = .clear
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(EmojiCell.self, forCellWithReuseIdentifier: EmojiCell.reuseID)
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(collectionView)
+
+        NSLayoutConstraint.activate([
+            header.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            header.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
+            header.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
+            header.heightAnchor.constraint(equalToConstant: 32),
+
+            abcButton.leadingAnchor.constraint(equalTo: header.leadingAnchor),
+            abcButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            deleteButton.trailingAnchor.constraint(equalTo: header.trailingAnchor),
+            deleteButton.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            deleteButton.widthAnchor.constraint(equalToConstant: 34),
+
+            categoryStack.centerXAnchor.constraint(equalTo: header.centerXAnchor),
+            categoryStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+
+            collectionView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
+            collectionView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            collectionView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+            collectionView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2)
+        ])
+
+        rebuildCategories()
+    }
+
+    func applyTheme(isDark: Bool) {
+        self.isDarkTheme = isDark
+        rebuildCategories()
+        collectionView.reloadData()
+    }
+
+    private func rebuildCategories() {
+        categoryStack.arrangedSubviews.forEach {
+            categoryStack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+
+        for (idx, category) in EmojiCatalog.categories.enumerated() {
+            let button = UIButton(type: .system)
+            var config = UIButton.Configuration.plain()
+            config.image = UIImage(systemName: category.systemImage)
+            config.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 10, bottom: 4, trailing: 10)
+            if idx == selectedCategoryIndex {
+                config.baseForegroundColor = isDarkTheme ? .white : .systemBlue
+                config.background.backgroundColor = isDarkTheme
+                    ? UIColor.white.withAlphaComponent(0.22)
+                    : UIColor.systemBlue.withAlphaComponent(0.16)
+                config.background.cornerRadius = 10
+            } else {
+                config.baseForegroundColor = isDarkTheme
+                    ? UIColor.white.withAlphaComponent(0.55)
+                    : UIColor.black.withAlphaComponent(0.5)
+            }
+            button.configuration = config
+            button.addAction(UIAction { [weak self] _ in
+                self?.selectedCategoryIndex = idx
+                self?.rebuildCategories()
+                self?.collectionView.reloadData()
+                self?.collectionView.setContentOffset(.zero, animated: false)
+            }, for: .touchUpInside)
+            categoryStack.addArrangedSubview(button)
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        currentEmojis.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        guard let cell = collectionView.dequeueReusableCell(withReuseIdentifier: EmojiCell.reuseID, for: indexPath) as? EmojiCell else {
+            return UICollectionViewCell()
+        }
+        cell.label.text = currentEmojis[indexPath.item]
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        delegate?.emojiDrawerDidSelect(currentEmojis[indexPath.item])
+    }
+
+    func collectionView(_ collectionView: UICollectionView, layout collectionViewLayout: UICollectionViewLayout, sizeForItemAt indexPath: IndexPath) -> CGSize {
+        let cols: CGFloat = collectionView.bounds.width > 500 ? 12 : 8
+        let totalSpacing = (cols - 1) * 4
+        let side = floor((collectionView.bounds.width - totalSpacing) / cols)
+        return CGSize(width: max(32, side), height: 36)
+    }
+}
+
+private final class EmojiCell: UICollectionViewCell {
+    static let reuseID = "EmojiCell"
+    let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        label.font = .systemFont(ofSize: 26)
+        label.textAlignment = .center
+        label.frame = contentView.bounds
+        label.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.addSubview(label)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}

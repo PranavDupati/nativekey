@@ -1,0 +1,33 @@
+# NativeKey
+
+A free, open-source, **100% offline** custom keyboard for **iOS 26/27** and **iPadOS 26/27**, built on Apple's official Liquid Glass design APIs (`UIInputViewController`, `UIGlassEffect`, SF Pro, SF Symbols, continuous corners).
+
+## Features
+- **Native iOS 27 & iPadOS 27 Liquid Glass look**: Uses Apple's real native keyboard sheet transparently (no double borders or bottom seams), single-layer translucent keycaps, delicate vertical dividers, and an unobstructed bottom row for iOS's native Emoji & Dictation icons.
+- **Dedicated `,` and `.` keys** beside the spacebar (with long-press punctuation/domain popups: `; : ! ? ' "` and `… ? ! .com .org .io`).
+- **Pull-down key flicks on BOTH iPhone & iPad**: Quickly flick down on any key to insert numbers & symbols (`Q→1..P→0`, `A→@..L→"`, `Z→%..M→:`, `,→!`, `.→?`).
+- **Built-in offline swipe typing**: Smooth glowing trail ribbon + on-device geometric path matching against a curated English lexicon (zero network calls).
+- **Multi-touch typing engine**: True two-thumb rollover, nearest-key Voronoi hit-testing, zero-rebuild Shift/Auto-Cap, and key preview callouts for all keys.
+- **Customizable top bar (Left & Right sides)**: Switch between **Predictions**, **Hybrid Bar**, and **Pinned Shortcuts** (`Clipboard`, `Undo`, `Redo`, `Paste`, `Copy`, `Select All`, `Cursor Left/Right`, `Emoji`, `Suggestions`, `Hide`).
+- **Local Clipboard History**: Pin favorites, deduplicate, delete, clear unpinned, and tap to insert — strictly on-device.
+- **iPadOS optimizations**: Edge-to-edge Portrait & Landscape layouts, 5 word suggestions, wide Return/Search key, double Shift, Dismiss key, plus an in-extension draggable compact floating card mode.
+- **macOS Live Demo (`NativeKeyLiveDemo`)**: App-sandboxed, zero-network SwiftUI preview window for quick iteration across iPhone, iPad Portrait/Landscape, and Floating layouts.
+
+## Getting Started (Contributors)
+1. Install **Xcode 27+** and **XcodeGen** (`brew install xcodegen`).
+2. Copy the local signing template (gitignored):
+   ```bash
+   cp Local.xcconfig.example Local.xcconfig
+   ```
+   Fill in your own `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_PREFIX`.
+3. Generate the project:
+   ```bash
+   xcodegen generate
+   ```
+4. Open `NativeKey.xcodeproj`, select **`NativeKey`** (iPhone/iPad) or **`NativeKeyLiveDemo`** (Mac), and press **Run (`⌘R`)**.
+5. On iPhone/iPad: *Settings → General → Keyboard → Keyboards → Add New Keyboard… → NativeKey* (optionally toggle **Allow Full Access** to enable cross-app clipboard reading).
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [PRIVACY.md](PRIVACY.md) for guidelines and offline guarantees.
+
+## License
+MIT License — see [LICENSE](LICENSE).

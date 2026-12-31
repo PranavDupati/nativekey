@@ -1,0 +1,26 @@
+# Build & Derived Data
+.build/
+DerivedData/
+build/
+
+# Xcode user state & generated project (regenerate with `xcodegen generate`)
+*.xcodeproj/
+*.xcworkspace/
+*.xcuserdata/
+*.xccheckout
+*.moved-aside
+*.hmap
+*.ipa
+*.dSYM.zip
+*.dSYM
+
+# Local signing secrets & developer overrides
+Local.xcconfig
+*.mobileprovision
+*.cer
+*.p12
+*.provisionprofile
+
+# macOS clutter
+.DS_Store
+._*

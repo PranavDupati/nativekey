@@ -1,0 +1,79 @@
+import Foundation
+
+/// Tracks edits performed by NativeKey during the active input session so Undo and Redo
+/// genuinely work inside any app via `UITextDocumentProxy` (Apple does not expose the
+/// host app's private `UndoManager` to custom keyboard extensions).
+public final class TextHistoryTracker {
+    public enum Operation: Equatable, Sendable {
+        case inserted(String)
+        case deleted(String)
+    }
+
+    private var undoStack: [Operation] = []
+    private var redoStack: [Operation] = []
+    private let maxEntries = 80
+
+    public init() {}
+
+    public var canUndo: Bool { !undoStack.isEmpty }
+    public var canRedo: Bool { !redoStack.isEmpty }
+
+    public func recordInsert(_ text: String) {
+        guard !text.isEmpty else { return }
+        redoStack.removeAll()
+
+        // Coalesce consecutive single-word characters into one burst for natural word-by-word undo.
+        if text.count == 1,
+           text != " ",
+           text != "\n",
+           let last = undoStack.last,
+           case .inserted(let prev) = last,
+           !prev.hasSuffix(" "),
+           !prev.hasSuffix("\n"),
+           prev.count < 24 {
+            undoStack[undoStack.count - 1] = .inserted(prev + text)
+        } else {
+            undoStack.append(.inserted(text))
+        }
+        trim()
+    }
+
+    public func recordDelete(_ deletedText: String) {
+        guard !deletedText.isEmpty else { return }
+        redoStack.removeAll()
+
+        if deletedText.count == 1,
+           let last = undoStack.last,
+           case .deleted(let prev) = last,
+           prev.count < 24 {
+            // Backspace deletes right-to-left, so prepend.
+            undoStack[undoStack.count - 1] = .deleted(deletedText + prev)
+        } else {
+            undoStack.append(.deleted(deletedText))
+        }
+        trim()
+    }
+
+    public func popUndo() -> Operation? {
+        guard let op = undoStack.popLast() else { return nil }
+        redoStack.append(op)
+        return op
+    }
+
+    public func popRedo() -> Operation? {
+        guard let op = redoStack.popLast() else { return nil }
+        undoStack.append(op)
+        return op
+    }
+
+    public func reset() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+    }
+
+    private func trim() {
+        if undoStack.count > maxEntries {
+            undoStack.removeFirst(undoStack.count - maxEntries)
+        }
+    }
+}
