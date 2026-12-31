@@ -132,6 +132,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let impactGenerator = UIImpactFeedbackGenerator(style: .light)
     private let flickHapticGenerator = UIImpactFeedbackGenerator(style: .medium)
 
+    deinit {
+        longPressTimer?.invalidate()
+        backspaceTimer?.invalidate()
+    }
+
     // MARK: - Lifecycle
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -163,19 +168,47 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        settings = SharedStore.shared.loadSettings()
+        let newSettings = SharedStore.shared.loadSettings()
+        let needsRebuild = keyViews.isEmpty ||
+            newSettings.showCommaAndPeriod != settings.showCommaAndPeriod ||
+            newSettings.iPadFloatingMode != settings.iPadFloatingMode
+        settings = newSettings
         clipboardStore.reload()
         clipboardStatusMessage = nil
         impactGenerator.prepare()
         applyHeightConstraint()
         applyTheme()
-        rebuildKeys()
+        if needsRebuild {
+            rebuildKeys()
+        } else {
+            refreshKeyColorsAndLabels()
+        }
         updateAutoCapitalization(inPlace: true)
         refreshSuggestions()
         refreshTopBar()
 
         if settings.autoCaptureClipboard && hasFullAccess {
             captureCurrentPasteboard(silent: true)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        cancelLongPressTimer()
+        stopBackspaceRepeat()
+        hideCallout()
+        dismissAlternatives()
+        activeSessions.removeAll()
+        swipeTrailLayer.path = nil
+        swipeTrailLayer.opacity = 0
+    }
+
+    override func didReceiveMemoryWarning() {
+        super.didReceiveMemoryWarning()
+        dismissAlternatives()
+        swipeTrailLayer.path = nil
+        if drawerMode == .none {
+            clipboardStore.reload()
         }
     }
 
@@ -285,6 +318,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         swipeTrailLayer.lineJoin = .round
         swipeTrailLayer.lineWidth = 4.5
         swipeTrailLayer.opacity = 0
+        swipeTrailLayer.zPosition = 100
         keysSurface.layer.addSublayer(swipeTrailLayer)
 
         NSLayoutConstraint.activate([
@@ -512,7 +546,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
         }
 
-        keysSurface.layer.addSublayer(swipeTrailLayer)
         layoutKeyFrames()
     }
 

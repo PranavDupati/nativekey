@@ -8,20 +8,27 @@ protocol KeyboardTopBarDelegate: AnyObject {
 
 /// Matches the iOS 27 screenshot's clean top prediction bar with thin vertical dividers,
 /// and supports customizable pinned shortcut actions on BOTH the left and right sides.
+/// Reuses buttons in place on keystrokes to avoid Auto Layout teardown churn & blank flashes.
 final class KeyboardTopBarView: UIView {
     weak var delegate: KeyboardTopBarDelegate?
+    var onToggleFloating: (() -> Void)?
+
+    private struct LayoutSignature: Equatable {
+        let mode: TopBarDisplayMode
+        let leftActions: [TopBarAction]
+        let rightActions: [TopBarAction]
+        let maxSuggestions: Int
+        let showFloatToggle: Bool
+        let isFloating: Bool
+        let isDark: Bool
+    }
 
     private let stackView = UIStackView()
+    private var lastSignature: LayoutSignature?
+    private var predictionButtons: [UIButton] = []
+    private var actionButtons: [(action: TopBarAction, button: UIButton)] = []
+    private var currentSuggestions: [String] = ["I", "The", "I'm"]
     private var isDarkTheme: Bool = true
-    private var currentMode: TopBarDisplayMode = .hybrid
-    private var leftPinnedActions: [TopBarAction] = [.clipboard]
-    private var rightPinnedActions: [TopBarAction] = [.undo]
-    private var suggestions: [String] = ["I", "The", "I'm"]
-    private var clipboardCount: Int = 0
-    private var canUndo: Bool = false
-    private var canRedo: Bool = false
-    private var isClipboardActive: Bool = false
-    private var isEmojiActive: Bool = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -41,7 +48,6 @@ final class KeyboardTopBarView: UIView {
         stackView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stackView)
 
-        // Generous horizontal inset so icons sit cleanly inside the 34pt top corner curves.
         NSLayoutConstraint.activate([
             stackView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 18),
             stackView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -18),
@@ -49,11 +55,6 @@ final class KeyboardTopBarView: UIView {
             stackView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -1)
         ])
     }
-
-    private var maxSuggestions: Int = 3
-    private var showFloatToggle: Bool = false
-    private var isFloating: Bool = false
-    var onToggleFloating: (() -> Void)?
 
     func update(
         mode: TopBarDisplayMode,
@@ -70,39 +71,79 @@ final class KeyboardTopBarView: UIView {
         isClipboardActive: Bool,
         isEmojiActive: Bool
     ) {
-        self.currentMode = mode
-        self.leftPinnedActions = leftActions
-        self.rightPinnedActions = rightActions
-        self.maxSuggestions = maxSuggestions
-        self.showFloatToggle = showFloatToggle
-        self.isFloating = isFloating
-        self.suggestions = suggestions.isEmpty ? ["I", "The", "I'm"] : suggestions
         self.isDarkTheme = isDark
-        self.clipboardCount = clipboardCount
-        self.canUndo = canUndo
-        self.canRedo = canRedo
-        self.isClipboardActive = isClipboardActive
-        self.isEmojiActive = isEmojiActive
-        rebuild()
+        self.currentSuggestions = suggestions.isEmpty ? ["I", "The", "I'm"] : suggestions
+
+        let sig = LayoutSignature(
+            mode: mode,
+            leftActions: leftActions,
+            rightActions: rightActions,
+            maxSuggestions: maxSuggestions,
+            showFloatToggle: showFloatToggle,
+            isFloating: isFloating,
+            isDark: isDark
+        )
+
+        if sig != lastSignature {
+            lastSignature = sig
+            rebuild(sig: sig)
+        }
+
+        // Fast in-place updates — ZERO view teardown on typing!
+        for (idx, button) in predictionButtons.enumerated() {
+            let word = idx < currentSuggestions.count ? currentSuggestions[idx] : ""
+            if button.currentTitle != word {
+                button.setTitle(word, for: .normal)
+            }
+            button.isHidden = word.isEmpty
+        }
+
+        for entry in actionButtons {
+            let action = entry.action
+            let button = entry.button
+            let isHighlighted = (action == .clipboard && isClipboardActive) || (action == .emoji && isEmojiActive)
+            let isDisabled = (action == .undo && !canUndo) || (action == .redo && !canRedo)
+
+            if button.isEnabled == isDisabled {
+                button.isEnabled = !isDisabled
+            }
+
+            if var config = button.configuration {
+                if isHighlighted {
+                    config.baseForegroundColor = isDark ? .white : .systemBlue
+                    config.background.backgroundColor = isDark
+                        ? UIColor.white.withAlphaComponent(0.22)
+                        : UIColor.systemBlue.withAlphaComponent(0.16)
+                    config.background.cornerRadius = 10
+                } else {
+                    let baseColor = isDark ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76)
+                    config.baseForegroundColor = isDisabled ? baseColor.withAlphaComponent(0.32) : baseColor
+                    config.background.backgroundColor = .clear
+                }
+                button.configuration = config
+            }
+        }
     }
 
-    private func rebuild() {
+    private func rebuild(sig: LayoutSignature) {
         stackView.arrangedSubviews.forEach { view in
             stackView.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
+        predictionButtons.removeAll()
+        actionButtons.removeAll()
 
-        switch currentMode {
+        switch sig.mode {
         case .predictions:
-            stackView.addArrangedSubview(makePredictionStack(words: Array(suggestions.prefix(maxSuggestions))))
-            if showFloatToggle {
+            stackView.addArrangedSubview(makePredictionStack(count: sig.maxSuggestions))
+            if sig.showFloatToggle {
                 stackView.addArrangedSubview(makeDivider())
-                stackView.addArrangedSubview(makeFloatToggleButton())
+                stackView.addArrangedSubview(makeFloatToggleButton(isFloating: sig.isFloating))
             }
 
         case .shortcuts:
             var combined: [TopBarAction] = []
-            for action in leftPinnedActions + rightPinnedActions where !combined.contains(action) {
+            for action in sig.leftActions + sig.rightActions where !combined.contains(action) {
                 combined.append(action)
             }
             let actionsToShow = combined.isEmpty ? [.clipboard, .undo, .redo, .paste] : Array(combined.prefix(7))
@@ -117,50 +158,34 @@ final class KeyboardTopBarView: UIView {
                 }
                 row.addArrangedSubview(makeActionButton(for: action, compact: false))
             }
-            if showFloatToggle {
+            if sig.showFloatToggle {
                 row.addArrangedSubview(makeDivider())
-                row.addArrangedSubview(makeFloatToggleButton())
+                row.addArrangedSubview(makeFloatToggleButton(isFloating: sig.isFloating))
             }
             stackView.addArrangedSubview(row)
 
         case .hybrid:
-            let leftList = Array(leftPinnedActions.prefix(isFloating ? 1 : 2))
-            let rightList = Array(rightPinnedActions.prefix(isFloating ? 1 : 2))
+            let leftList = Array(sig.leftActions.prefix(sig.isFloating ? 1 : 2))
+            let rightList = Array(sig.rightActions.prefix(sig.isFloating ? 1 : 2))
 
             if !leftList.isEmpty {
                 stackView.addArrangedSubview(makeActionGroup(leftList))
                 stackView.addArrangedSubview(makeDivider())
             }
 
-            stackView.addArrangedSubview(makePredictionStack(words: Array(suggestions.prefix(maxSuggestions))))
+            stackView.addArrangedSubview(makePredictionStack(count: sig.maxSuggestions))
 
-            if !rightList.isEmpty || showFloatToggle {
+            if !rightList.isEmpty || sig.showFloatToggle {
                 stackView.addArrangedSubview(makeDivider())
                 let rightGroup = makeActionGroup(rightList)
-                if showFloatToggle {
-                    let floatBtn = makeFloatToggleButton()
+                if sig.showFloatToggle {
+                    let floatBtn = makeFloatToggleButton(isFloating: sig.isFloating)
                     floatBtn.widthAnchor.constraint(equalToConstant: 32).isActive = true
                     rightGroup.addArrangedSubview(floatBtn)
                 }
                 stackView.addArrangedSubview(rightGroup)
             }
         }
-    }
-
-    private func makeFloatToggleButton() -> UIButton {
-        let button = UIButton(type: .system)
-        var config = UIButton.Configuration.plain()
-        let icon = isFloating ? "rectangle.expand.vertical" : "pip.enter"
-        config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.5, weight: .medium))
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
-        config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.78) : UIColor.black.withAlphaComponent(0.74)
-        button.configuration = config
-        button.accessibilityLabel = isFloating ? "Dock Full Width" : "Compact Floating Keyboard"
-        button.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        button.addAction(UIAction { [weak self] _ in
-            self?.onToggleFloating?()
-        }, for: .touchUpInside)
-        return button
     }
 
     private func makeActionGroup(_ actions: [TopBarAction]) -> UIStackView {
@@ -177,34 +202,34 @@ final class KeyboardTopBarView: UIView {
         return bar
     }
 
-    private func makePredictionStack(words: [String]) -> UIStackView {
+    private func makePredictionStack(count: Int) -> UIStackView {
         let container = UIStackView()
         container.axis = .horizontal
         container.alignment = .center
         container.distribution = .fill
         container.spacing = 0
 
-        var buttons: [UIButton] = []
-        for (index, word) in words.enumerated() {
+        for index in 0..<count {
             if index > 0 {
                 container.addArrangedSubview(makeDivider())
             }
             let button = UIButton(type: .system)
-            button.setTitle(word, for: .normal)
+            button.tag = index
             button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
             button.titleLabel?.lineBreakMode = .byTruncatingTail
             let fg = isDarkTheme ? UIColor.white.withAlphaComponent(0.76) : UIColor.black.withAlphaComponent(0.78)
             button.setTitleColor(fg, for: .normal)
             button.heightAnchor.constraint(equalToConstant: 34).isActive = true
-            button.addAction(UIAction { [weak self] _ in
+            button.addAction(UIAction { [weak self, weak button] _ in
+                guard let word = button?.currentTitle, !word.isEmpty else { return }
                 self?.delegate?.topBarDidTapSuggestion(word)
             }, for: .touchUpInside)
             container.addArrangedSubview(button)
-            buttons.append(button)
+            predictionButtons.append(button)
         }
 
-        if let first = buttons.first {
-            for other in buttons.dropFirst() {
+        if let first = predictionButtons.first {
+            for other in predictionButtons.dropFirst() {
                 other.widthAnchor.constraint(equalTo: first.widthAnchor).isActive = true
             }
         }
@@ -214,35 +239,35 @@ final class KeyboardTopBarView: UIView {
 
     private func makeActionButton(for action: TopBarAction, compact: Bool) -> UIButton {
         let button = UIButton(type: .system)
-        let isHighlightedToggle = (action == .clipboard && isClipboardActive) || (action == .emoji && isEmojiActive)
-        let isActionDisabled = (action == .undo && !canUndo) || (action == .redo && !canRedo)
-
         var config = UIButton.Configuration.plain()
         let iconConfig = UIImage.SymbolConfiguration(pointSize: compact ? 15 : 15, weight: .medium)
         config.image = UIImage(systemName: action.systemImage, withConfiguration: iconConfig)
         config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
-
-        if isHighlightedToggle {
-            config.baseForegroundColor = isDarkTheme ? .white : .systemBlue
-            config.background.backgroundColor = isDarkTheme
-                ? UIColor.white.withAlphaComponent(0.22)
-                : UIColor.systemBlue.withAlphaComponent(0.16)
-            config.background.cornerRadius = 10
-        } else {
-            let baseColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76)
-            config.baseForegroundColor = isActionDisabled ? baseColor.withAlphaComponent(0.32) : baseColor
-            config.background.backgroundColor = .clear
-        }
-
+        config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76)
         button.configuration = config
-        button.isEnabled = !isActionDisabled
         button.accessibilityLabel = action.title
         button.heightAnchor.constraint(equalToConstant: 34).isActive = true
-
         button.addAction(UIAction { [weak self] _ in
             self?.delegate?.topBarDidTapAction(action)
         }, for: .touchUpInside)
 
+        actionButtons.append((action: action, button: button))
+        return button
+    }
+
+    private func makeFloatToggleButton(isFloating: Bool) -> UIButton {
+        let button = UIButton(type: .system)
+        var config = UIButton.Configuration.plain()
+        let icon = isFloating ? "rectangle.expand.vertical" : "pip.enter"
+        config.image = UIImage(systemName: icon, withConfiguration: UIImage.SymbolConfiguration(pointSize: 14.5, weight: .medium))
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
+        config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.78) : UIColor.black.withAlphaComponent(0.74)
+        button.configuration = config
+        button.accessibilityLabel = isFloating ? "Dock Full Width" : "Compact Floating Keyboard"
+        button.heightAnchor.constraint(equalToConstant: 34).isActive = true
+        button.addAction(UIAction { [weak self] _ in
+            self?.onToggleFloating?()
+        }, for: .touchUpInside)
         return button
     }
 

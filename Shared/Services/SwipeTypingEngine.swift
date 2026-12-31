@@ -206,7 +206,7 @@ public final class SwipeTypingEngine: Sendable {
     }
 
     // Curated high-frequency offline English lexicon (~1,150 everyday words + contractions + tech words)
-    private static let lexiconWords: [String] = [
+    public static let lexiconWords: [String] = [
         "the", "to", "and", "of", "in", "is", "it", "you", "that", "he", "was", "for", "on", "are",
         "with", "as", "his", "they", "be", "at", "one", "have", "this", "from", "or", "had", "by",
         "not", "word", "but", "what", "some", "we", "can", "out", "other", "were", "all", "there",
