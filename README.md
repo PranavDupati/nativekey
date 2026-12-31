@@ -33,6 +33,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [PRIVACY.md](PRIVACY.md), [THIRD_PARTY_N
 - **Autocorrect algorithm & English frequency dictionary**: [SymSpell](https://github.com/wolfgarbe/SymSpell) by **Wolf Garbe** (MIT License) — top 25,000 English frequency entries bundled offline as `Shared/Resources/symspell_en_25k.txt`.
 - **Swift SymSpell reference**: [SymSpellSwift](https://github.com/gdetari/SymSpellSwift) (MIT License).
 - **Swipe / glide typing architecture**: **SHARK2** (Kristensson & Zhai, ACM UIST 2004), informed by [FlorisBoard](https://github.com/florisboard/florisboard) (Apache-2.0) and [Decode_Gesture_SHARK2_algo](https://github.com/Trisha11r/Decode_Gesture_SHARK2_algo), implemented natively in offline Swift (`SIMD2<Float>` + SymSpell 10k frequency priors).
+- **Touch-typing & dynamic hitboxes**: Informed by **AOSP LatinIME** (`PointerTracker` / `KeyDetector`, Apache-2.0) and **Gunawardana, Paek & Meek** (ACM CHI 2010 Bayesian key-target resizing), running locally with zero network calls.
 
 ## License
 MIT License — see [LICENSE](LICENSE).

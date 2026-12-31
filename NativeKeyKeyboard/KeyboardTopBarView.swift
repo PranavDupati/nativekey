@@ -90,47 +90,52 @@ final class KeyboardTopBarView: UIView {
             isDark: isDark
         )
 
-        if sig != lastSignature {
+        let rebuilt = (sig != lastSignature)
+        if rebuilt {
             lastSignature = sig
             lastHighlightedSuggestionIndex = nil
             rebuild(sig: sig)
         }
 
-        // Fast in-place updates — ZERO view teardown and skip unchanged style assignments on typing!
-        let highlightChanged = (highlightedSuggestionIndex != lastHighlightedSuggestionIndex)
+        // Fast in-place updates — disable implicit UIButton fade so 60 WPM typing never looks dim/blank!
+        let highlightChanged = rebuilt || (highlightedSuggestionIndex != lastHighlightedSuggestionIndex)
         lastHighlightedSuggestionIndex = highlightedSuggestionIndex
 
-        for (idx, button) in predictionButtons.enumerated() {
-            let word = idx < currentSuggestions.count ? currentSuggestions[idx] : ""
-            if button.currentTitle != word {
-                button.setTitle(word, for: .normal)
-            }
-            // Keep equal-width slots in the stack even when only one word matches.
-            let shouldEnable = !word.isEmpty
-            if button.isEnabled != shouldEnable {
-                button.isEnabled = shouldEnable
-            }
-            if button.isAccessibilityElement != shouldEnable {
-                button.isAccessibilityElement = shouldEnable
-            }
+        UIView.performWithoutAnimation {
+            for (idx, button) in predictionButtons.enumerated() {
+                let word = idx < currentSuggestions.count ? currentSuggestions[idx] : ""
+                if button.currentTitle != word {
+                    button.setTitle(word, for: .normal)
+                }
+                // Keep equal-width slots in the stack even when only one word matches.
+                let shouldEnable = !word.isEmpty
+                if button.isEnabled != shouldEnable {
+                    button.isEnabled = shouldEnable
+                }
+                if button.isAccessibilityElement != shouldEnable {
+                    button.isAccessibilityElement = shouldEnable
+                }
+                if button.alpha != 1.0 {
+                    button.alpha = 1.0
+                }
 
-            if highlightChanged {
-                let isHighlightedWord = (highlightedSuggestionIndex == idx)
-                if isHighlightedWord {
-                    button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
-                    button.setTitleColor(isDark ? .white : .systemBlue, for: .normal)
-                    button.backgroundColor = isDark
-                        ? UIColor.white.withAlphaComponent(0.18)
-                        : UIColor.systemBlue.withAlphaComponent(0.14)
-                    button.layer.cornerRadius = 9
-                    button.layer.cornerCurve = .continuous
-                } else {
-                    button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
-                    button.setTitleColor(
-                        isDark ? UIColor.white.withAlphaComponent(0.76) : UIColor.black.withAlphaComponent(0.78),
-                        for: .normal
-                    )
-                    button.backgroundColor = .clear
+                if highlightChanged {
+                    let isHighlightedWord = (highlightedSuggestionIndex == idx)
+                    let normalColor = isDark ? UIColor.white.withAlphaComponent(0.90) : UIColor.black.withAlphaComponent(0.86)
+                    if isHighlightedWord {
+                        button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
+                        button.setTitleColor(isDark ? .white : .systemBlue, for: .normal)
+                        button.backgroundColor = isDark
+                            ? UIColor.white.withAlphaComponent(0.20)
+                            : UIColor.systemBlue.withAlphaComponent(0.14)
+                        button.layer.cornerRadius = 9
+                        button.layer.cornerCurve = .continuous
+                    } else {
+                        button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
+                        button.setTitleColor(normalColor, for: .normal)
+                        button.setTitleColor(normalColor.withAlphaComponent(0.30), for: .disabled)
+                        button.backgroundColor = .clear
+                    }
                 }
             }
         }

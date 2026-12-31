@@ -45,3 +45,7 @@ SOFTWARE.
   - [Decode_Gesture_SHARK2_algo](https://github.com/Trisha11r/Decode_Gesture_SHARK2_algo) for classic SHARK2 pipeline reference (sampling, pruning, shape channel, location channel, integration).
 - **Frequency priors**: Top 10,000 entries of bundled `Shared/Resources/symspell_en_25k.txt` ([SymSpell](https://github.com/wolfgarbe/SymSpell), MIT License).
 - **Implementation**: Clean-room offline Swift implementation in `Shared/Services/SwipeTypingEngine.swift` using `SIMD2<Float>` geometry, turning-point corner matching, and adaptive channel weighting.
+
+## Touch Typing, Rollover & Dynamic Key-Target Resizing
+- **AOSP LatinIME** (`PointerTracker` / `KeyDetector`, Apache License 2.0) — referenced for multi-touch rollover sequencing, key-proximity tolerance, and hysteresis design (`KeyboardViewController.swift`, `KeyTargetResolver.swift`).
+- **Usability Guided Key-Target Resizing for Soft Keyboards** (Asela Gunawardana, Tim Paek & Christopher Meek, ACM CHI 2010 / Microsoft Research) — Bayesian combination of bivariate Gaussian touch likelihood and next-letter dictionary probabilities (`KeyTargetResolver.swift`, `AutocorrectEngine.nextLetterPriors`).

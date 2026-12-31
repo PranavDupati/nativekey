@@ -225,8 +225,14 @@ final class KeyboardGlassKeyView: UIView {
 
     func setPressed(_ pressed: Bool) {
         updateColors(pressed: pressed)
-        UIView.animate(withDuration: pressed ? 0.04 : 0.12, delay: 0, options: [.allowUserInteraction, .curveEaseOut]) {
-            self.backgroundContainer.transform = pressed ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
+        if pressed {
+            // Instant touch-down feedback with zero animation queue buildup at 60+ WPM.
+            backgroundContainer.layer.removeAllAnimations()
+            backgroundContainer.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+        } else {
+            UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
+                self.backgroundContainer.transform = .identity
+            }
         }
     }
 

@@ -25,6 +25,7 @@ public final class AutocorrectEngine: Sendable {
     private let freqBoosts: [Float]
     private let exactTable: [UInt64]
     private let deleteTable: [UInt64]
+    private let bigramPriors: [Float] // 26×26 letter-transition weights (L1D-resident, 2.7 KiB)
     private let ignoredWordsInSession = OSAllocatedUnfairLock(initialState: Set<String>())
 
     /// Flat 26×26 QWERTY substitution cost table (fits in <3 KiB of L1D cache).
@@ -208,6 +209,98 @@ public final class AutocorrectEngine: Sendable {
         self.freqBoosts = boostBuf
         self.exactTable = exactBuf
         self.deleteTable = deleteBuf
+
+        // 5. Build compact 26×26 letter-bigram table (2.7 KiB, L1D-resident) for dynamic key-target resizing.
+        var bigrams = [Float](repeating: 0.0, count: 26 * 26)
+        let bigramLimit = min(offsetBuf.count, 10_000)
+        for i in 0..<bigramLimit {
+            let start = Int(offsetBuf[i])
+            let len = Int(lengthBuf[i])
+            guard len >= 2 else { continue }
+            let weight = max(0.05, boostBuf[i] * 2.2)
+            var prev = Int(arenaBuf[start]) - 97
+            for k in 1..<len {
+                let curr = Int(arenaBuf[start + k]) - 97
+                if prev >= 0 && prev < 26 && curr >= 0 && curr < 26 {
+                    bigrams[prev * 26 + curr] += weight
+                }
+                prev = curr
+            }
+        }
+        // Row-normalize into [0, 1] probabilities.
+        for r in 0..<26 {
+            let base = r * 26
+            var rowSum: Float = 0
+            for c in 0..<26 { rowSum += bigrams[base + c] }
+            if rowSum > 0 {
+                let inv = 1.0 / rowSum
+                for c in 0..<26 { bigrams[base + c] *= inv }
+            }
+        }
+        self.bigramPriors = bigrams
+    }
+
+    /// Returns 26 next-letter probabilities (a...z) for dynamic key-target resizing.
+    /// Uses fast top-frequency prefix scan for `prefix.count >= 2` blended with the L1-cached bigram matrix.
+    public func nextLetterPriors(after prefix: String) -> [Float]? {
+        guard !prefix.isEmpty else { return nil }
+        var pBytes: [UInt8] = []
+        pBytes.reserveCapacity(prefix.utf8.count)
+        for b in prefix.utf8 {
+            if b >= 0x41 && b <= 0x5A {
+                pBytes.append(b + 32)
+            } else if b >= 0x61 && b <= 0x7A {
+                pBytes.append(b)
+            } else {
+                return nil
+            }
+        }
+        guard let lastByte = pBytes.last else { return nil }
+        let prevIdx = Int(lastByte) - 97
+        guard prevIdx >= 0 && prevIdx < 26 else { return nil }
+
+        // Start from L1-resident bigram transition row.
+        var out = [Float](repeating: 0.015, count: 26)
+        let rowBase = prevIdx * 26
+        for c in 0..<26 {
+            out[c] = max(0.015, bigramPriors[rowBase + c] * 0.55)
+        }
+
+        // Boost exact prefix continuations from the top 3,500 most common English words (~0.01 ms).
+        let pLen = pBytes.count
+        if pLen >= 1 && pLen <= 12 {
+            let scanLimit = min(offsets.count, 3_500)
+            var prefixHits = [Float](repeating: 0, count: 26)
+            var totalHits: Float = 0
+            arena.withUnsafeBufferPointer { arenaPtr in
+                guard let base = arenaPtr.baseAddress else { return }
+                for i in 0..<scanLimit {
+                    let wLen = Int(lengths[i])
+                    guard wLen > pLen else { continue }
+                    let start = Int(offsets[i])
+                    var matched = true
+                    for k in 0..<pLen where base[start + k] != pBytes[k] {
+                        matched = false
+                        break
+                    }
+                    if matched {
+                        let nextIdx = Int(base[start + pLen]) - 97
+                        if nextIdx >= 0 && nextIdx < 26 {
+                            let w = max(0.1, freqBoosts[i] * 2.5)
+                            prefixHits[nextIdx] += w
+                            totalHits += w
+                        }
+                    }
+                }
+            }
+            if totalHits > 0 {
+                let inv = 1.0 / totalHits
+                for c in 0..<26 {
+                    out[c] = max(out[c], (prefixHits[c] * inv) * 0.85 + out[c] * 0.25)
+                }
+            }
+        }
+        return out
     }
 
     public var loadedVocabularyCount: Int {

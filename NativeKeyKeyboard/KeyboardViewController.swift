@@ -135,6 +135,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var floatingOffsetX: CGFloat = 0
     private var keyViews: [KeyboardGlassKeyView] = []
     private var cachedKeyRects: [CGRect] = []
+    private var cachedKeyCenters: [CGPoint] = []
+    private var cachedKeyLetterIndices: [Int] = []
+    private var shadowBefore: String = ""
+    private var shadowDocumentID: UUID?
     private var keyCentersByChar: [Character: CGPoint] = [:]
     private var averageLetterKeyWidth: CGFloat = 34
     private var rowContainers: [UIView] = []
@@ -597,6 +601,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         rowContainers.removeAll()
         keyViews.removeAll()
         cachedKeyRects.removeAll()
+        cachedKeyCenters.removeAll()
+        cachedKeyLetterIndices.removeAll()
 
         let rows = currentRowsData()
         for row in rows {
@@ -723,11 +729,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             averageLetterKeyWidth = letterWidthSum / letterCount
         }
 
-        // Build GAPLESS ergonomic hit rects covering 100% of keysSurface with zero dead zones:
+        // Build GAPLESS ergonomic hit rects + cached centers & letter indices covering 100% of keysSurface:
         // - Horizontal gaps are split 50/50 between neighbors; edge keys extend flush to 0 / bounds.width
         // - Vertical gaps are split 50/50 between rows; top row extends to 0, bottom row extends to bounds.height
         cachedKeyRects.removeAll(keepingCapacity: true)
         cachedKeyRects.reserveCapacity(keyViews.count)
+        cachedKeyCenters.removeAll(keepingCapacity: true)
+        cachedKeyCenters.reserveCapacity(keyViews.count)
+        cachedKeyLetterIndices.removeAll(keepingCapacity: true)
+        cachedKeyLetterIndices.reserveCapacity(keyViews.count)
         let rowCountLocal = rowContainers.count
         for (rowIdx, rowView) in rowContainers.enumerated() {
             let rowKeys = rowView.subviews.compactMap { $0 as? KeyboardGlassKeyView }
@@ -756,36 +766,51 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     width: max(1, hitMaxX - hitMinX),
                     height: max(1, hitMaxY - hitMinY)
                 ))
+                cachedKeyCenters.append(CGPoint(
+                    x: rowView.frame.minX + frame.midX,
+                    y: rowView.frame.minY + frame.midY
+                ))
+                if case .character(let ch) = keyView.spec.kind,
+                   ch.count == 1,
+                   let ascii = ch.lowercased().first?.asciiValue,
+                   ascii >= 97 && ascii <= 122 {
+                    cachedKeyLetterIndices.append(Int(ascii - 97))
+                } else {
+                    cachedKeyLetterIndices.append(-1)
+                }
             }
         }
     }
 
-    // MARK: - Gapless Ergonomic Hit Testing
-    private func nearestKey(to point: CGPoint) -> KeyboardGlassKeyView? {
-        guard !keyViews.isEmpty, cachedKeyRects.count == keyViews.count else { return nil }
+    // MARK: - Adaptive Dynamic Key-Target Hit Testing (AOSP LatinIME + CHI 2010 Bayesian Resizing)
+    private func nearestKey(to point: CGPoint, adaptive: Bool = false) -> KeyboardGlassKeyView? {
+        guard !keyViews.isEmpty,
+              cachedKeyRects.count == keyViews.count,
+              cachedKeyCenters.count == keyViews.count,
+              cachedKeyLetterIndices.count == keyViews.count else { return nil }
         let clampedX = max(0, min(keysSurface.bounds.width - 0.5, point.x))
         let clampedY = max(0, min(keysSurface.bounds.height - 0.5, point.y))
         let clamped = CGPoint(x: clampedX, y: clampedY)
 
-        // Exact hit over gapless row cells (covers 100% of keyboard surface, zero dead margins!).
-        for idx in 0..<cachedKeyRects.count where cachedKeyRects[idx].contains(clamped) {
-            return keyViews[idx]
-        }
-
-        // Fallback safety net: nearest cell edge.
-        var bestIdx = 0
-        var bestDist = CGFloat.greatestFiniteMagnitude
-        for idx in 0..<cachedKeyRects.count {
-            let rect = cachedKeyRects[idx]
-            let dx = max(rect.minX - clampedX, 0, clampedX - rect.maxX)
-            let dy = max(rect.minY - clampedY, 0, clampedY - rect.maxY)
-            let dist = dx * dx + dy * dy
-            if dist < bestDist {
-                bestDist = dist
-                bestIdx = idx
+        var priors: [Float]? = nil
+        if adaptive && currentPage == .letters {
+            let prefix = SuggestionEngine.extractCurrentWord(from: shadowBefore)
+            if !prefix.isEmpty {
+                priors = (autocorrectEngine ?? AutocorrectEngine.shared).nextLetterPriors(after: prefix)
             }
         }
-        return keyViews[bestIdx]
+
+        if let idx = KeyTargetResolver.resolveKeyIndex(
+            at: clamped,
+            hitRects: cachedKeyRects,
+            centers: cachedKeyCenters,
+            letterIndices: cachedKeyLetterIndices,
+            keyWidth: averageLetterKeyWidth,
+            nextLetterPriors: priors
+        ) {
+            return keyViews[idx]
+        }
+        return keyViews.first
     }
 
     // MARK: - Unified Multi-Touch Responder
@@ -794,7 +819,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         for touch in touches {
             let point = touch.location(in: keysSurface)
-            guard let key = nearestKey(to: point) else { continue }
+            guard let key = nearestKey(to: point, adaptive: currentPage == .letters) else { continue }
 
             // True two-thumb rollover: commit any pending character/punctuation key BEFORE pressing
             // the new key so rapid typing order (e.g. "hi, " or "th ") is always preserved!
@@ -1144,14 +1169,31 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     // MARK: - Text Actions
-    private var editContext: EditContext? {
+    private func syncShadowBefore(_ text: String?, document: UUID?) {
+        shadowDocumentID = document
+        if let text {
+            shadowBefore = text.count > 80 ? String(text.suffix(80)) : text
+        } else {
+            shadowBefore = ""
+        }
+    }
+
+    private func readEditSnapshot(updateShadow: Bool = true) -> (context: EditContext?, before: String?, after: String?) {
         let proxy = textDocumentProxy
-        guard proxy.selectedText?.isEmpty != false else { return nil }
+        guard proxy.selectedText?.isEmpty != false else { return (nil, nil, nil) }
         let before = proxy.documentContextBeforeInput
-        guard before != nil || !proxy.hasText else { return nil }
-        return EditContext(document: proxy.documentIdentifier,
-                           before: (before ?? "").hashValue,
-                           after: proxy.documentContextAfterInput?.hashValue)
+        guard before != nil || !proxy.hasText else { return (nil, nil, nil) }
+        let after = proxy.documentContextAfterInput
+        let docID = proxy.documentIdentifier
+        if updateShadow {
+            syncShadowBefore(before, document: docID)
+        }
+        let ctx = EditContext(document: docID, before: (before ?? "").hashValue, after: after?.hashValue)
+        return (ctx, before, after)
+    }
+
+    private var editContext: EditContext? {
+        readEditSnapshot().context
     }
 
     private func clearPendingEdits() {
@@ -1184,14 +1226,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func insertText(_ text: String) {
-        validateHistory()
-        let original = editContext
+        let pre = readEditSnapshot()
+        if let historyContext, historyContext != pre.context {
+            resetEditingState()
+        }
         clearPendingEdits()
         textDocumentProxy.insertText(text)
-        guard let original, let context = editContext, original.document == context.document else {
+        guard let original = pre.context else {
             resetEditingState()
             return
         }
+        // Update local shadow immediately so next keystroke's dynamic hitboxes stay accurate
+        // even if the host app (e.g. Spotlight) lags updating documentContextBeforeInput!
+        let nextBefore = (pre.before ?? "") + text
+        let post = readEditSnapshot(updateShadow: false)
+        guard let context = post.context, original.document == context.document else {
+            resetEditingState()
+            return
+        }
+        // Prefer local shadow if the host app (e.g. Spotlight) hasn't reflected the insert yet.
+        let bestBefore = (post.before == pre.before) ? nextBefore : (post.before ?? nextBefore)
+        syncShadowBefore(bestBefore, document: original.document)
         historyTracker.recordInsert(text)
         historyContext = context
     }
@@ -1314,21 +1369,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func refreshSuggestions() {
         pendingAutocorrect = nil
-        let context = editContext
+        let snap = readEditSnapshot()
+        let context = snap.context
         if let swipedWord, let context, context == suggestionContext,
-           textDocumentProxy.documentContextBeforeInput?.hasSuffix(swipedWord) == true {
+           snap.before?.hasSuffix(swipedWord) == true {
             return
         }
         swipedWord = nil
         suggestionContext = context
         let count = useFullPadLayout ? 5 : 3
-        let before = textDocumentProxy.documentContextBeforeInput
+        let before = snap.before
         var suggestions = suggestionEngine.suggestions(for: before, maxCount: count)
 
         let autoIntensity = settings.effectiveAutocorrectIntensity
         if autoIntensity != .off, let context, context == typedWordContext,
            textDocumentProxy.autocorrectionType != .no,
-           textDocumentProxy.documentContextAfterInput?.first?.isLetter != true,
+           snap.after?.first?.isLetter != true,
            let before, let currentWord = AutocorrectEngine.candidate(in: before) {
             if autocorrectEngine == nil { autocorrectEngine = .shared }
             if let fix = autocorrectEngine?.correction(for: currentWord, intensity: autoIntensity) {
