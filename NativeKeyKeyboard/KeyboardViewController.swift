@@ -1106,7 +1106,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     updateBackspaceScrub(for: session, currentPoint: point)
                     continue
                 }
-                if session.mode == .backspaceRepeat && dx < -14 {
+                if session.mode == .backspaceRepeat && dx < -10 {
                     if startBackspaceScrub(for: session, currentPoint: point) {
                         continue
                     }
@@ -1649,8 +1649,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         backspaceTask = Task { @MainActor [weak self] in
             var ticks = 0
             while !Task.isCancelled {
-                // Allow a short drag-left window to enter two-way scrub before repeat starts.
-                try? await Task.sleep(for: .milliseconds(ticks == 0 ? 360 : 80))
+                // Allow a generous drag-left window to enter two-way scrub before repeat starts.
+                try? await Task.sleep(for: .milliseconds(ticks == 0 ? 440 : 80))
                 guard !Task.isCancelled, let self, self.backspaceOwner == id,
                       let live = self.activeSessions[id], live.mode == .backspaceRepeat,
                       self.textDocumentProxy.documentIdentifier == document else { return }
@@ -1697,7 +1697,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         backspaceScrubBar.frame = scrubRow.frame
         backspaceScrubBar.applyTheme(isDark: isDarkTheme)
         backspaceScrubBar.isHidden = false
+        backspaceScrubBar.layoutIfNeeded()
         keysSurface.bringSubviewToFront(backspaceScrubBar)
+        if settings.enableHaptics {
+            impactGenerator.impactOccurred(intensity: 0.45)
+        }
 
         deletePreviewView.backgroundColor = isDarkTheme
             ? UIColor(white: 0.14, alpha: 0.94)
@@ -1723,7 +1727,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         guard var state = backspaceScrubState else { return }
         let dx = currentPoint.x - session.startPoint.x
         let scrubTravel = max(120, keysSurface.bounds.width * 0.72)
-        let rawProgress = max(0, min(1, (-dx - 14) / scrubTravel))
+        let rawProgress = max(0, min(1, (-dx - 10) / scrubTravel))
         let maxIndex = max(0, state.stops.count - 1)
         let newIndex = max(0, min(maxIndex, Int(round(rawProgress * CGFloat(maxIndex)))))
 
