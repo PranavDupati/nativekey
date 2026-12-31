@@ -85,6 +85,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         var initialKey: KeyboardGlassKeyView
         var currentKey: KeyboardGlassKeyView
         let startPoint: CGPoint
+        let startTime: CFTimeInterval
         let document: UUID?
         var lastPoint: CGPoint
         var points: [CGPoint]
@@ -100,6 +101,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             self.initialKey = key
             self.currentKey = key
             self.startPoint = point
+            self.startTime = CACurrentMediaTime()
             self.lastPoint = point
             self.points = [point]
             self.lastScrubX = point.x
@@ -1078,10 +1080,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         dismissAlternatives()
 
         for touch in touches {
-            // True two-thumb rollover: commit any pending key BEFORE resolving the new one so typing
-            // order and next-letter hitboxes stay accurate! Space, Shift, Return and 123 count too:
-            // otherwise a letter landing before Space lifts is typed ahead of the space.
-            for existing in activeSessions.values where existing.mode == .pending && !existing.committed {
+            // True two-thumb rollover: commit any pending key (or already-triggered flick) BEFORE
+            // resolving the new one so typing order across letters, numbers, symbols, comma, period
+            // and space is always preserved!
+            for existing in activeSessions.values where !existing.committed {
+                if existing.mode == .flick && existing.flickTriggered,
+                   let flickGlyph = visibleFlickLabel(for: existing.initialKey.spec) {
+                    lastRollover = Date()
+                    existing.committed = true
+                    existing.initialKey.setPressed(false)
+                    existing.initialKey.resetFlick(committed: true)
+                    if flickGlyph == "!" || flickGlyph == "?" {
+                        insertPunctuation(flickGlyph)
+                    } else {
+                        insertKeyText(flickGlyph)
+                    }
+                    scheduleDeferredRefresh()
+                    continue
+                }
+                guard existing.mode == .pending else { continue }
                 switch existing.initialKey.spec.kind {
                 case .backspace, .dismiss:
                     break
@@ -1208,11 +1225,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let crossedOtherKey = (hoveredKey != nil && hoveredKey !== session.initialKey)
 
             if currentPage == .letters, case .character = session.initialKey.spec.kind {
+                let elapsed = CACurrentMediaTime() - session.startTime
                 let movedLaterally = abs(dx) > flickMaxLateral
                 let droppedPastRow = dy > flickMaxDrop
-                let shouldPromoteFromFlick = (session.mode == .flick) &&
+                // Fast thumb tap-lifts (< 130 ms, < 1.55× key width) stay taps instead of hijacking into `.swipe`.
+                let fastTapGlide = elapsed < 0.13 && totalDist < max(56.0, averageLetterKeyWidth * 1.55)
+                let shouldPromoteFromFlick = (session.mode == .flick) && !fastTapGlide &&
                     (movedLaterally || droppedPastRow || totalDist > swipeStartThreshold * 1.10)
-                let shouldStartSwipe = (session.mode == .pending) &&
+                let shouldStartSwipe = (session.mode == .pending) && !fastTapGlide &&
                     ((totalDist > swipeStartThreshold && crossedOtherKey) || !settings.enableKeyFlicks && totalDist > 30 && crossedOtherKey)
 
                 if shouldPromoteFromFlick || shouldStartSwipe {
@@ -1256,17 +1276,23 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 session.initialKey.setFlickProgress(0)
             }
 
-            // Small slide while still tapping — follow hovered key with slight interior hysteresis
-            // so touching near a border doesn't jitter between neighboring letters.
-            if currentPage == .letters,
-               case .character = session.initialKey.spec.kind,
-               session.mode == .pending,
+            // Slide-follow while still tapping across ANY character/number/symbol/punctuation key,
+            // requiring deep interior penetration so lifting diagonally near a border never flips keys (e.g. i -> j).
+            if session.mode == .pending,
                let hovered = hoveredKey,
                hovered !== session.currentKey,
                let idx = keyViews.firstIndex(where: { $0 === hovered }) {
+                let isSwitchableSource: Bool = {
+                    switch session.initialKey.spec.kind {
+                    case .character, .comma, .period: return true
+                    default: return false
+                    }
+                }()
+                guard isSwitchableSource else { continue }
                 switch hovered.spec.kind {
                 case .character, .comma, .period:
-                    let innerRect = cachedKeyRects[idx].insetBy(dx: 4, dy: 4)
+                    let rect = cachedKeyRects[idx]
+                    let innerRect = rect.insetBy(dx: rect.width * 0.25, dy: rect.height * 0.25)
                     if innerRect.contains(point) {
                         session.currentKey.setPressed(false)
                         session.currentKey = hovered
@@ -1356,6 +1382,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func surfaceTouchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         hideCallout()
         fadeOutSwipeTrail()
+        var didMutate = false
         for touch in touches {
             let id = ObjectIdentifier(touch)
             if longPressOwner == id { cancelLongPress() }
@@ -1365,10 +1392,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     finishBackspaceScrub(commit: false)
                 }
                 if session.mode == .longPressPopup { dismissAlternatives() }
+                // Host/system edge gestures (e.g. Spotlight, home bar) occasionally cancel genuine
+                // taps on the top/bottom rows — commit short pending taps instead of dropping them!
+                let travel = hypot(session.lastPoint.x - session.startPoint.x, session.lastPoint.y - session.startPoint.y)
+                if !session.committed && session.mode == .pending && travel < 28 {
+                    switch session.currentKey.spec.kind {
+                    case .character, .comma, .period, .space:
+                        commitTap(for: session)
+                        didMutate = true
+                    default:
+                        break
+                    }
+                }
                 session.currentKey.setPressed(false)
                 session.initialKey.setPressed(false)
                 session.initialKey.setFlickProgress(0)
             }
+        }
+        if didMutate {
+            scheduleDeferredRefresh()
         }
     }
 
