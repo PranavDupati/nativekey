@@ -656,6 +656,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         )
     }
 
+    private func visibleFlickLabel(for spec: KeySpec) -> String? {
+        guard settings.enableKeyFlicks, let flick = spec.flickLabel else { return nil }
+        if !settings.showSymbolFlickHints {
+            guard flick.count == 1, let ch = flick.first, ch.isNumber else { return nil }
+        }
+        return flick
+    }
+
     private func rebuildKeys() {
         cancelLongPress()
         stopBackspaceRepeat()
@@ -681,7 +689,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 let isActiveShift = (spec.kind == .shift && shiftState != .lowercase)
                 keyView.apply(
                     label: spec.label,
-                    flickLabel: spec.flickLabel,
+                    flickLabel: visibleFlickLabel(for: spec),
                     systemImage: spec.systemImage,
                     isDark: isDarkTheme,
                     isActiveModifier: isActiveShift,
@@ -699,7 +707,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         for keyView in keyViews {
             keyView.apply(
                 label: keyView.spec.label,
-                flickLabel: keyView.spec.flickLabel,
+                flickLabel: visibleFlickLabel(for: keyView.spec),
                 systemImage: keyView.spec.systemImage,
                 isDark: isDarkTheme,
                 isActiveModifier: keyView.spec.kind == .shift && shiftState != .lowercase,
@@ -937,7 +945,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 startBackspaceRepeat(for: session.id)
 
             case .character, .comma, .period:
-                showCallout(for: key, showFlickHint: key.spec.flickLabel)
+                showCallout(for: key, showFlickHint: visibleFlickLabel(for: key.spec))
                 scheduleLongPress(for: session)
 
             case .space:
@@ -1046,7 +1054,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
             // Check STRICT VERTICAL DOWN-FLICK (stays tight within a single key column & single row height).
             if settings.enableKeyFlicks && (session.mode == .pending || session.mode == .flick) {
-                if session.initialKey.spec.flickLabel != nil,
+                if visibleFlickLabel(for: session.initialKey.spec) != nil,
                    dy > 15 && dy <= flickMaxDrop && abs(dx) < flickMaxLateral && dy > abs(dx) * 2.2 {
                     session.mode = .flick
                     if longPressOwner == id { cancelLongPress() }
@@ -1078,7 +1086,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                         session.currentKey.setPressed(false)
                         session.currentKey = hovered
                         hovered.setPressed(true)
-                        showCallout(for: hovered, showFlickHint: hovered.spec.flickLabel)
+                        showCallout(for: hovered, showFlickHint: visibleFlickLabel(for: hovered.spec))
                     }
                 default:
                     break
@@ -1122,7 +1130,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 break
 
             case .flick:
-                if session.flickTriggered, let flickGlyph = session.initialKey.spec.flickLabel {
+                if session.flickTriggered, let flickGlyph = visibleFlickLabel(for: session.initialKey.spec) {
                     insertText(flickGlyph)
                 } else {
                     commitTap(for: session)
@@ -2195,6 +2203,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool) {
         settings.enableKeyFlicks = enabled
         SharedStore.shared.saveSettings(settings)
+        refreshKeyColorsAndLabels()
+    }
+
+    func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool) {
+        settings.showSymbolFlickHints = enabled
+        SharedStore.shared.saveSettings(settings)
+        refreshKeyColorsAndLabels()
     }
 
     func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool) {

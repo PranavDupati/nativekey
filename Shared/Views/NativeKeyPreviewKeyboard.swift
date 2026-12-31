@@ -383,7 +383,14 @@ public struct NativeKeyPreviewKeyboard: View {
         let isPressed = (pressedKeyID == spec.id)
         let isActiveShift = (spec.kind == .shift && shiftState != .lowercase)
         let flickProgress = flickProgressByKey[spec.id] ?? 0
-        let hasFlick = settings.enableKeyFlicks && spec.flickLabel != nil && spec.systemImage == nil
+        let visibleFlick: String? = {
+            guard settings.enableKeyFlicks, let flick = spec.flickLabel else { return nil }
+            if !settings.showSymbolFlickHints {
+                guard flick.count == 1, let ch = flick.first, ch.isNumber else { return nil }
+            }
+            return flick
+        }()
+        let hasFlick = visibleFlick != nil && spec.systemImage == nil
 
         let bg: Color = {
             if isDark {
@@ -431,7 +438,7 @@ public struct NativeKeyPreviewKeyboard: View {
                 Image(systemName: symbol)
                     .font(.system(size: spec.kind == .returnKey ? 19 : 18.5, weight: isActiveShift ? .semibold : .regular))
                     .foregroundStyle(fg)
-            } else if hasFlick, let flick = spec.flickLabel {
+            } else if hasFlick, let flick = visibleFlick {
                 let isCompact = height < 48
                 VStack(spacing: isCompact ? 0 : 1) {
                     Text(flick)
@@ -493,7 +500,7 @@ public struct NativeKeyPreviewKeyboard: View {
                     flickProgressByKey[spec.id] = 0
                     flickTriggeredKeyID = nil
 
-                    if didFlick, let flick = spec.flickLabel {
+                    if didFlick, let flick = visibleFlick {
                         text += flick
                         historyTracker.recordInsert(flick)
                         showToast("Flicked “\(flick)”")

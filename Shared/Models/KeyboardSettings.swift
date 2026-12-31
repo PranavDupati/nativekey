@@ -37,6 +37,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var enableHaptics: Bool = true
     public var enableKeyPopups: Bool = true
     public var enableKeyFlicks: Bool = true
+    public var showSymbolFlickHints: Bool = true
     public var bubbleTopBarActions: Bool = false
     public var autoCapitalize: Bool = true
     public var enableAutocorrect: Bool = true
@@ -76,6 +77,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         enableHaptics = try values.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? enableHaptics
         enableKeyPopups = try values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups) ?? enableKeyPopups
         enableKeyFlicks = try values.decodeIfPresent(Bool.self, forKey: .enableKeyFlicks) ?? enableKeyFlicks
+        showSymbolFlickHints = try values.decodeIfPresent(Bool.self, forKey: .showSymbolFlickHints) ?? showSymbolFlickHints
         bubbleTopBarActions = try values.decodeIfPresent(Bool.self, forKey: .bubbleTopBarActions) ?? bubbleTopBarActions
         autoCapitalize = try values.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? autoCapitalize
         enableAutocorrect = try values.decodeIfPresent(Bool.self, forKey: .enableAutocorrect) ?? enableAutocorrect

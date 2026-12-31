@@ -17,6 +17,7 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleHaptics(_ enabled: Bool)
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool)
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool)
+    func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool)
     func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool)
     func settingsDrawerDidClose()
 }
@@ -52,6 +53,7 @@ final class SettingsDrawerView: UIView {
     private let keyPopupSwitch = UISwitch()
     private let hapticsSwitch = UISwitch()
     private let keyFlicksSwitch = UISwitch()
+    private let symbolHintsSwitch = UISwitch()
     private let commaPeriodSwitch = UISwitch()
 
     // Top Bar tab
@@ -204,6 +206,10 @@ final class SettingsDrawerView: UIView {
             ("Pull-Down Key Flicks", keyFlicksSwitch, { [weak self] in
                 guard let self else { return }
                 self.delegate?.settingsDrawerDidToggleKeyFlicks(self.keyFlicksSwitch.isOn)
+            }),
+            ("Symbol Flick Hints", symbolHintsSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleSymbolFlickHints(self.symbolHintsSwitch.isOn)
             }),
             ("Dedicated , and . Keys", commaPeriodSwitch, { [weak self] in
                 guard let self else { return }
@@ -366,6 +372,7 @@ final class SettingsDrawerView: UIView {
         keyPopupSwitch.isOn = settings.enableKeyPopups
         hapticsSwitch.isOn = settings.enableHaptics
         keyFlicksSwitch.isOn = settings.enableKeyFlicks
+        symbolHintsSwitch.isOn = settings.showSymbolFlickHints
         bubbleBarSwitch.isOn = settings.bubbleTopBarActions
         commaPeriodSwitch.isOn = settings.showCommaAndPeriod
 
