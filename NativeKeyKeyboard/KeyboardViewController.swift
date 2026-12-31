@@ -1446,6 +1446,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             showFloatToggle: isRegularPad,
             isFloating: isFloatingPadMode,
             bubbleActions: settings.bubbleTopBarActions,
+            showSettingsInPredictions: !SharedStore.shared.isUsingAppGroup || drawerMode == .settings,
             isDark: isDarkTheme,
             clipboardCount: clipboardStore.items.count,
             canUndo: historyTracker.canUndo,
@@ -1820,6 +1821,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settings.enableAutocorrect = (intensity != .off)
         SharedStore.shared.saveSettings(settings)
         refreshSuggestions()
+        refreshTopBar()
+    }
+
+    func settingsDrawerDidChangeTopBarMode(_ mode: TopBarDisplayMode) {
+        settings.topBarMode = mode
+        showingPredictions = false
+        SharedStore.shared.saveSettings(settings)
         refreshTopBar()
     }
 

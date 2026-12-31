@@ -3,6 +3,7 @@ import UIKit
 @MainActor
 protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidChangeAutocorrectIntensity(_ intensity: AutocorrectIntensity)
+    func settingsDrawerDidChangeTopBarMode(_ mode: TopBarDisplayMode)
     func settingsDrawerDidToggleAutoCapitalize(_ enabled: Bool)
     func settingsDrawerDidToggleDoubleSpacePeriod(_ enabled: Bool)
     func settingsDrawerDidToggleKeyPopups(_ enabled: Bool)
@@ -34,6 +35,9 @@ final class SettingsDrawerView: UIView {
     private let keyFlicksSwitch = UISwitch()
     private let bubbleBarSwitch = UISwitch()
     private let commaPeriodSwitch = UISwitch()
+    private let topBarModeLabel = UILabel()
+    private let topBarModeControl = UISegmentedControl(items: ["Predictions", "Shortcuts", "Hybrid"])
+    private var topBarModeCard: UIView?
 
     private var rowTitleLabels: [UILabel] = []
     private var rowCards: [UIView] = []
@@ -98,6 +102,11 @@ final class SettingsDrawerView: UIView {
         rowsStack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(rowsStack)
 
+        rowsStack.addArrangedSubview(makeTopBarModeRow())
+        rowsStack.addArrangedSubview(makeToggleRow(title: "Bubbled Top Bar Actions", toggle: bubbleBarSwitch) { [weak self] in
+            guard let self else { return }
+            self.delegate?.settingsDrawerDidToggleBubbleTopBar(self.bubbleBarSwitch.isOn)
+        })
         rowsStack.addArrangedSubview(makeToggleRow(title: "Auto-Capitalize", toggle: autoCapSwitch) { [weak self] in
             guard let self else { return }
             self.delegate?.settingsDrawerDidToggleAutoCapitalize(self.autoCapSwitch.isOn)
@@ -117,10 +126,6 @@ final class SettingsDrawerView: UIView {
         rowsStack.addArrangedSubview(makeToggleRow(title: "Pull-Down Key Flicks", toggle: keyFlicksSwitch) { [weak self] in
             guard let self else { return }
             self.delegate?.settingsDrawerDidToggleKeyFlicks(self.keyFlicksSwitch.isOn)
-        })
-        rowsStack.addArrangedSubview(makeToggleRow(title: "Bubbled Top Bar Actions", toggle: bubbleBarSwitch) { [weak self] in
-            guard let self else { return }
-            self.delegate?.settingsDrawerDidToggleBubbleTopBar(self.bubbleBarSwitch.isOn)
         })
         rowsStack.addArrangedSubview(makeToggleRow(title: "Dedicated , and . Keys", toggle: commaPeriodSwitch) { [weak self] in
             guard let self else { return }
@@ -165,6 +170,43 @@ final class SettingsDrawerView: UIView {
             rowsStack.bottomAnchor.constraint(equalTo: scrollView.bottomAnchor),
             rowsStack.widthAnchor.constraint(equalTo: scrollView.widthAnchor)
         ])
+    }
+
+    private func makeTopBarModeRow() -> UIView {
+        let card = UIView()
+        card.layer.cornerRadius = 10
+        card.layer.cornerCurve = .continuous
+        card.translatesAutoresizingMaskIntoConstraints = false
+
+        topBarModeLabel.text = "Top Bar Style"
+        topBarModeLabel.font = .systemFont(ofSize: 12, weight: .semibold)
+        topBarModeLabel.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(topBarModeLabel)
+
+        topBarModeControl.translatesAutoresizingMaskIntoConstraints = false
+        topBarModeControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let modes = TopBarDisplayMode.allCases
+            let idx = max(0, min(modes.count - 1, self.topBarModeControl.selectedSegmentIndex))
+            self.delegate?.settingsDrawerDidChangeTopBarMode(modes[idx])
+        }, for: .valueChanged)
+        card.addSubview(topBarModeControl)
+
+        NSLayoutConstraint.activate([
+            topBarModeLabel.topAnchor.constraint(equalTo: card.topAnchor, constant: 6),
+            topBarModeLabel.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
+            topBarModeLabel.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
+
+            topBarModeControl.topAnchor.constraint(equalTo: topBarModeLabel.bottomAnchor, constant: 5),
+            topBarModeControl.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 10),
+            topBarModeControl.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -10),
+            topBarModeControl.heightAnchor.constraint(equalToConstant: 26),
+            topBarModeControl.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -7)
+        ])
+
+        topBarModeCard = card
+        rowCards.append(card)
+        return card
     }
 
     private func makeToggleRow(title: String, toggle: UISwitch, onChange: @escaping () -> Void) -> UIView {
@@ -219,6 +261,15 @@ final class SettingsDrawerView: UIView {
             intensityControl.selectedSegmentIndex = idx
         }
         intensityDescription.text = intensity.description
+
+        topBarModeLabel.textColor = secondary
+        topBarModeControl.overrideUserInterfaceStyle = isDark ? .dark : .light
+        topBarModeControl.selectedSegmentTintColor = isDark ? UIColor.white.withAlphaComponent(0.28) : .white
+        topBarModeControl.setTitleTextAttributes(normalAttrs, for: .normal)
+        topBarModeControl.setTitleTextAttributes(selectedAttrs, for: .selected)
+        if let modeIdx = TopBarDisplayMode.allCases.firstIndex(of: settings.topBarMode) {
+            topBarModeControl.selectedSegmentIndex = modeIdx
+        }
 
         autoCapSwitch.isOn = settings.autoCapitalize
         doubleSpaceSwitch.isOn = settings.doubleSpacePeriod

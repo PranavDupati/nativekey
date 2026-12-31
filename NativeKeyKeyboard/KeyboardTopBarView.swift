@@ -22,6 +22,7 @@ final class KeyboardTopBarView: UIView {
         let showFloatToggle: Bool
         let isFloating: Bool
         let bubbleActions: Bool
+        let showSettingsInPredictions: Bool
         let isDark: Bool
     }
 
@@ -71,6 +72,7 @@ final class KeyboardTopBarView: UIView {
         showFloatToggle: Bool = false,
         isFloating: Bool = false,
         bubbleActions: Bool = false,
+        showSettingsInPredictions: Bool = false,
         isDark: Bool,
         clipboardCount: Int,
         canUndo: Bool,
@@ -92,6 +94,7 @@ final class KeyboardTopBarView: UIView {
             showFloatToggle: showFloatToggle,
             isFloating: isFloating,
             bubbleActions: bubbleActions,
+            showSettingsInPredictions: showSettingsInPredictions,
             isDark: isDark
         )
 
@@ -167,25 +170,26 @@ final class KeyboardTopBarView: UIView {
                 if isBubbled {
                     // Circular frosted glass bubble inspired by Function Keyboard (by Jake Mor).
                     config.cornerStyle = .capsule
+                    config.background.cornerRadius = 17
                     if isHighlighted {
                         config.baseForegroundColor = isDark ? .white : .systemBlue
                         config.background.backgroundColor = isDark
-                            ? UIColor.white.withAlphaComponent(0.36)
-                            : UIColor.systemBlue.withAlphaComponent(0.20)
-                        config.background.strokeColor = isDark
                             ? UIColor.white.withAlphaComponent(0.38)
-                            : UIColor.systemBlue.withAlphaComponent(0.35)
-                        config.background.strokeWidth = 0.75
-                    } else {
-                        let baseColor = isDark ? UIColor.white.withAlphaComponent(0.92) : UIColor.black.withAlphaComponent(0.84)
-                        config.baseForegroundColor = isDisabled ? baseColor.withAlphaComponent(0.34) : baseColor
-                        config.background.backgroundColor = isDark
-                            ? UIColor.white.withAlphaComponent(isDisabled ? 0.12 : 0.22)
-                            : UIColor.white.withAlphaComponent(isDisabled ? 0.56 : 0.88)
+                            : UIColor.systemBlue.withAlphaComponent(0.22)
                         config.background.strokeColor = isDark
-                            ? UIColor.white.withAlphaComponent(isDisabled ? 0.08 : 0.22)
-                            : UIColor.black.withAlphaComponent(0.08)
-                        config.background.strokeWidth = 0.7
+                            ? UIColor.white.withAlphaComponent(0.45)
+                            : UIColor.systemBlue.withAlphaComponent(0.38)
+                        config.background.strokeWidth = 0.8
+                    } else {
+                        let baseColor = isDark ? UIColor.white.withAlphaComponent(0.95) : UIColor.black.withAlphaComponent(0.86)
+                        config.baseForegroundColor = isDisabled ? baseColor.withAlphaComponent(0.36) : baseColor
+                        config.background.backgroundColor = isDark
+                            ? UIColor.white.withAlphaComponent(isDisabled ? 0.14 : 0.26)
+                            : UIColor.white.withAlphaComponent(isDisabled ? 0.58 : 0.90)
+                        config.background.strokeColor = isDark
+                            ? UIColor.white.withAlphaComponent(isDisabled ? 0.10 : 0.28)
+                            : UIColor.black.withAlphaComponent(0.10)
+                        config.background.strokeWidth = 0.75
                     }
                 } else {
                     if isHighlighted {
@@ -222,6 +226,9 @@ final class KeyboardTopBarView: UIView {
                 let back = makeActionGroup([.predictions], bubbled: sig.bubbleActions)
                 actionButtons.last?.button.accessibilityLabel = "Return to shortcuts"
                 stackView.addArrangedSubview(back)
+            } else if sig.showSettingsInPredictions {
+                stackView.addArrangedSubview(sig.bubbleActions ? makeSpacer(width: 6) : makeDivider())
+                stackView.addArrangedSubview(makeActionGroup([.settings], bubbled: sig.bubbleActions))
             }
             if sig.showFloatToggle {
                 stackView.addArrangedSubview(sig.bubbleActions ? makeSpacer(width: 6) : makeDivider())
@@ -298,7 +305,9 @@ final class KeyboardTopBarView: UIView {
         bar.spacing = bubbled ? 6 : 2
         for action in actions {
             let button = makeActionButton(for: action, compact: true, bubbled: bubbled)
-            button.widthAnchor.constraint(equalToConstant: bubbled ? 34 : 32).isActive = true
+            if !bubbled {
+                button.widthAnchor.constraint(equalToConstant: 32).isActive = true
+            }
             bar.addArrangedSubview(button)
         }
         return bar
@@ -357,13 +366,14 @@ final class KeyboardTopBarView: UIView {
         config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.92) : UIColor.black.withAlphaComponent(0.84)
         if bubbled {
             config.cornerStyle = .capsule
+            config.background.cornerRadius = 17
             config.background.backgroundColor = isDarkTheme
-                ? UIColor.white.withAlphaComponent(0.22)
-                : UIColor.white.withAlphaComponent(0.88)
+                ? UIColor.white.withAlphaComponent(0.26)
+                : UIColor.white.withAlphaComponent(0.90)
             config.background.strokeColor = isDarkTheme
-                ? UIColor.white.withAlphaComponent(0.22)
-                : UIColor.black.withAlphaComponent(0.08)
-            config.background.strokeWidth = 0.7
+                ? UIColor.white.withAlphaComponent(0.28)
+                : UIColor.black.withAlphaComponent(0.10)
+            config.background.strokeWidth = 0.75
             button.widthAnchor.constraint(equalToConstant: 34).isActive = true
         }
         button.configuration = config
@@ -388,13 +398,14 @@ final class KeyboardTopBarView: UIView {
         config.baseForegroundColor = isDarkTheme ? UIColor.white.withAlphaComponent(0.88) : UIColor.black.withAlphaComponent(0.80)
         if bubbled {
             config.cornerStyle = .capsule
+            config.background.cornerRadius = 17
             config.background.backgroundColor = isDarkTheme
-                ? UIColor.white.withAlphaComponent(0.22)
-                : UIColor.white.withAlphaComponent(0.88)
+                ? UIColor.white.withAlphaComponent(0.26)
+                : UIColor.white.withAlphaComponent(0.90)
             config.background.strokeColor = isDarkTheme
-                ? UIColor.white.withAlphaComponent(0.22)
-                : UIColor.black.withAlphaComponent(0.08)
-            config.background.strokeWidth = 0.7
+                ? UIColor.white.withAlphaComponent(0.28)
+                : UIColor.black.withAlphaComponent(0.10)
+            config.background.strokeWidth = 0.75
             button.widthAnchor.constraint(equalToConstant: 34).isActive = true
         }
         button.configuration = config

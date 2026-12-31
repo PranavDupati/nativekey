@@ -13,7 +13,7 @@ struct TopBarCustomizerView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("Top Bar Style") {
+                Section {
                     Picker("Mode", selection: $viewModel.settings.topBarMode) {
                         ForEach(TopBarDisplayMode.allCases) { mode in
                             Text(mode.title).tag(mode)
@@ -26,6 +26,12 @@ struct TopBarCustomizerView: View {
                     Text("Wraps pinned top-bar shortcuts in circular frosted glass bubbles (inspired by Function Keyboard by Jake Mor).")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                } header: {
+                    Text("Top Bar Style")
+                } footer: {
+                    if !SharedStore.shared.isUsingAppGroup {
+                        Text("Free Personal Team builds isolate this app from the keyboard extension, so these controls only update the Try tab preview. To change Top Bar Style & Bubbled Top Bar Actions on the live keyboard, tap the ⚙️ gear button inside nativekey.")
+                    }
                 }
 
                 Section {
