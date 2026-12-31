@@ -201,7 +201,8 @@ final class DrawerSectionHeader: UIView {
     }
 }
 
-/// Shared styling helper for `UISegmentedControl` inside drawers.
+/// Shared styling helper for `UISegmentedControl` and toggle rows inside drawers.
+@MainActor
 enum DrawerStyle {
     static func apply(to segmentedControl: UISegmentedControl, palette: DrawerPalette, fontSize: CGFloat = 11.5) {
         segmentedControl.overrideUserInterfaceStyle = palette.isDark ? .dark : .light
