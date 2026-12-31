@@ -543,11 +543,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keyCalloutView.isUserInteractionEnabled = false
         keyCalloutView.layer.cornerRadius = 15
         keyCalloutView.layer.cornerCurve = .continuous
+        keyCalloutView.layer.borderWidth = 0.6
         keyCalloutView.layer.shadowColor = UIColor.black.cgColor
-        keyCalloutView.layer.shadowOpacity = 0.34
-        keyCalloutView.layer.shadowOffset = CGSize(width: 0, height: 6)
-        keyCalloutView.layer.shadowRadius = 12
+        keyCalloutView.layer.shadowOpacity = 0.28
+        keyCalloutView.layer.shadowOffset = CGSize(width: 0, height: 4)
+        keyCalloutView.layer.shadowRadius = 8
 
+        // Zero-cost crisp frosted surface (no live UIBlurEffect backdrop pass per keystroke in Spotlight!).
+        keyCalloutBlurView.effect = nil
         keyCalloutBlurView.layer.cornerRadius = 15
         keyCalloutBlurView.layer.cornerCurve = .continuous
         keyCalloutBlurView.clipsToBounds = true
@@ -675,11 +678,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             sheetRimLayer.strokeColor = UIColor.clear.cgColor
         }
 
-        keyCalloutView.backgroundColor = .clear
-        keyCalloutBlurView.effect = UIBlurEffect(style: dark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
-        keyCalloutBlurView.contentView.backgroundColor = dark
-            ? UIColor(white: 0.30, alpha: 0.42)
-            : UIColor.white.withAlphaComponent(0.70)
+        keyCalloutView.backgroundColor = dark
+            ? UIColor(white: 0.24, alpha: 0.96)
+            : UIColor(white: 0.99, alpha: 0.98)
+        keyCalloutView.layer.borderColor = dark
+            ? UIColor.white.withAlphaComponent(0.18).cgColor
+            : UIColor.black.withAlphaComponent(0.10).cgColor
+        keyCalloutBlurView.effect = nil
+        keyCalloutBlurView.contentView.backgroundColor = .clear
         keyCalloutLabel.textColor = dark ? .white : .label
         keyCalloutSubLabel.textColor = dark ? UIColor.white.withAlphaComponent(0.58) : .secondaryLabel
         swipeTrailLayer.strokeColor = dark
@@ -1191,10 +1197,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 continue
             }
 
-            // SWIPE TYPING takes priority whenever the finger travels laterally OR past one row height —
-            // including promoting out of `.flick` so vertical swipes like Q→A→S or T→G→H NEVER insert digits!
+            // SWIPE TYPING takes priority whenever the finger travels decisively across keys —
+            // including promoting out of `.flick` so vertical swipes like Q→A→S NEVER insert digits,
+            // while raising the threshold so fast thumb glides during 60–90 WPM typing never drop letters.
             let rowHeight = max(36.0, session.initialKey.bounds.height)
-            let swipeStartThreshold = max(32.0, averageLetterKeyWidth * 0.90)
+            let swipeStartThreshold = max(44.0, averageLetterKeyWidth * 1.18)
             let flickMaxLateral = max(13.0, averageLetterKeyWidth * 0.36)
             let flickMaxDrop = rowHeight * 0.92
             let hoveredKey = nearestKey(to: point)
@@ -1204,9 +1211,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 let movedLaterally = abs(dx) > flickMaxLateral
                 let droppedPastRow = dy > flickMaxDrop
                 let shouldPromoteFromFlick = (session.mode == .flick) &&
-                    (movedLaterally || droppedPastRow || totalDist > swipeStartThreshold * 1.15)
+                    (movedLaterally || droppedPastRow || totalDist > swipeStartThreshold * 1.10)
                 let shouldStartSwipe = (session.mode == .pending) &&
-                    ((totalDist > swipeStartThreshold && crossedOtherKey) || !settings.enableKeyFlicks && totalDist > 22 && crossedOtherKey)
+                    ((totalDist > swipeStartThreshold && crossedOtherKey) || !settings.enableKeyFlicks && totalDist > 30 && crossedOtherKey)
 
                 if shouldPromoteFromFlick || shouldStartSwipe {
                     session.mode = .swipe
@@ -1325,7 +1332,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             case .swipe:
                 session.points.append(touch.location(in: keysSurface))
                 fadeOutSwipeTrail()
-                finishSwipeGesture(points: session.points)
+                if !finishSwipeGesture(points: session.points) {
+                    // Never drop an accidental short glide during rapid tap typing.
+                    commitTap(for: session)
+                }
                 didMutate = true
 
             case .pending:
@@ -1500,7 +1510,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         CATransaction.commit()
     }
 
-    private func finishSwipeGesture(points: [CGPoint]) {
+    @discardableResult
+    private func finishSwipeGesture(points: [CGPoint]) -> Bool {
         let maxCount = useFullPadLayout ? 5 : 3
         let candidates = SwipeTypingEngine.shared.decode(
             path: points,
@@ -1512,7 +1523,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if shiftState == .shifted { return word.prefix(1).uppercased() + word.dropFirst() }
             return word
         }
-        guard let word = candidates.first else { return }
+        guard let word = candidates.first else {
+            return false
+        }
 
         // Insert leading space automatically when continuing after a word, correcting that word first.
         let docID = safeDocumentID(of: textDocumentProxy)
@@ -1527,7 +1540,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if shiftState == .shifted {
             setShiftStateInPlace(.lowercase)
         }
-        refreshTopBar()
+        if shouldShowTopBar {
+            refreshTopBar()
+        }
+        return true
     }
 
     // MARK: - Text Actions
@@ -2111,6 +2127,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keyCalloutBlurView.frame = keyCalloutView.bounds
         let cornerR: CGFloat = min(16, calloutHeight * 0.28)
         keyCalloutView.layer.cornerRadius = cornerR
+        keyCalloutView.layer.shadowPath = UIBezierPath(roundedRect: keyCalloutView.bounds, cornerRadius: cornerR).cgPath
         keyCalloutBlurView.layer.cornerRadius = cornerR
 
         if let hint = showFlickHint, calloutHeight >= 46 {

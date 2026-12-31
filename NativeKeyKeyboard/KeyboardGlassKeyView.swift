@@ -243,7 +243,7 @@ final class KeyboardGlassKeyView: UIView {
             backgroundContainer.layer.removeAllAnimations()
             backgroundContainer.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
         } else {
-            UIView.animate(withDuration: 0.09, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
+            UIView.animate(withDuration: 0.065, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
                 self.backgroundContainer.transform = .identity
             }
         }
