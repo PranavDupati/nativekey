@@ -208,6 +208,7 @@ struct LiveDemoRootView: View {
                         Toggle("Dedicated , and . beside spacebar", isOn: $settings.showCommaAndPeriod)
                         Toggle("Key press popup callouts (iPhone)", isOn: $settings.enableKeyPopups)
                         Toggle("Auto-capitalize sentences", isOn: $settings.autoCapitalize)
+                        Toggle("Autocorrect typos & contractions", isOn: $settings.enableAutocorrect)
                         Toggle("Double-space inserts period", isOn: $settings.doubleSpacePeriod)
                     }
 

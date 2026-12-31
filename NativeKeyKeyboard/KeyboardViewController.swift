@@ -95,6 +95,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var lastSpaceTapTime: Date = .distantPast
     private var lastShiftTapTime: Date = .distantPast
     private var currentSuggestions: [String] = ["I", "The", "I'm"]
+    private var pendingAutocorrect: (original: String, corrected: String)?
+    private var lastAutocorrect: (original: String, corrected: String, trailing: String)?
     private var lastSwipedWordRangeLength: Int = 0
     private var activeSessions: [ObjectIdentifier: TouchSession] = [:]
 
@@ -868,16 +870,23 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         lastSwipedWordRangeLength = 0
         switch key.spec.kind {
         case .character(let text):
+            lastAutocorrect = nil
             insertText(text)
             if shiftState == .shifted {
                 setShiftStateInPlace(.lowercase)
             }
 
         case .comma:
-            insertText(",")
+            if !applyPendingAutocorrect(trailing: ",") {
+                lastAutocorrect = nil
+                insertText(",")
+            }
 
         case .period:
-            insertText(".")
+            if !applyPendingAutocorrect(trailing: ".") {
+                lastAutocorrect = nil
+                insertText(".")
+            }
             if settings.autoCapitalize && currentPage == .letters && shiftState == .lowercase {
                 setShiftStateInPlace(.shifted)
             }
@@ -886,7 +895,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             handleSpaceTap()
 
         case .returnKey:
-            insertText("\n")
+            if !applyPendingAutocorrect(trailing: "\n") {
+                lastAutocorrect = nil
+                insertText("\n")
+            }
             updateAutoCapitalization(inPlace: true)
 
         case .shift:
@@ -908,6 +920,28 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             currentPage = target
             rebuildKeys()
         }
+    }
+
+    /// Replaces the currently typed word with `pendingAutocorrect.corrected` and appends `trailing`.
+    /// Returns `true` if a correction was applied so Backspace can revert it in one tap!
+    private func applyPendingAutocorrect(trailing: String) -> Bool {
+        guard settings.enableAutocorrect,
+              let pending = pendingAutocorrect,
+              let before = textDocumentProxy.documentContextBeforeInput else {
+            return false
+        }
+        let currentWord = SuggestionEngine.extractCurrentWord(from: before)
+        guard currentWord == pending.original, currentWord != pending.corrected else {
+            return false
+        }
+        for _ in 0..<currentWord.count {
+            textDocumentProxy.deleteBackward()
+        }
+        let replacement = pending.corrected + trailing
+        insertText(replacement)
+        lastAutocorrect = (original: pending.original, corrected: pending.corrected, trailing: trailing)
+        pendingAutocorrect = nil
+        return true
     }
 
     // MARK: - Swipe Typing Trail & Decoding
@@ -993,12 +1027,38 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             return
         }
 
+        if applyPendingAutocorrect(trailing: " ") {
+            lastSpaceTapTime = now
+            updateAutoCapitalization(inPlace: true)
+            return
+        }
+
+        lastAutocorrect = nil
         insertText(" ")
         lastSpaceTapTime = now
         updateAutoCapitalization(inPlace: true)
     }
 
     private func performBackspace() {
+        // iOS-style one-tap Backspace undo right after an autocorrection!
+        if let auto = lastAutocorrect,
+           let before = textDocumentProxy.documentContextBeforeInput,
+           before.hasSuffix(auto.corrected + auto.trailing) {
+            for _ in 0..<(auto.corrected.count + auto.trailing.count) {
+                textDocumentProxy.deleteBackward()
+            }
+            textDocumentProxy.insertText(auto.original)
+            AutocorrectEngine.shared.ignoreForSession(auto.original)
+            lastAutocorrect = nil
+            pendingAutocorrect = nil
+            lastSwipedWordRangeLength = 0
+            updateAutoCapitalization(inPlace: true)
+            refreshSuggestions()
+            refreshTopBar()
+            return
+        }
+
+        lastAutocorrect = nil
         if let before = textDocumentProxy.documentContextBeforeInput, let last = before.last {
             historyTracker.recordDelete(String(last))
         }
@@ -1049,10 +1109,35 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func refreshSuggestions() {
         if lastSwipedWordRangeLength > 0 && !currentSuggestions.isEmpty {
+            pendingAutocorrect = nil
             return
         }
         let count = useFullPadLayout ? 5 : 3
-        currentSuggestions = suggestionEngine.suggestions(for: textDocumentProxy.documentContextBeforeInput, maxCount: count)
+        let before = textDocumentProxy.documentContextBeforeInput
+        var suggestions = suggestionEngine.suggestions(for: before, maxCount: count)
+        pendingAutocorrect = nil
+
+        if settings.enableAutocorrect,
+           let before,
+           !before.isEmpty,
+           !before.hasSuffix(" "),
+           !before.hasSuffix("\n") {
+            let currentWord = SuggestionEngine.extractCurrentWord(from: before)
+            if let fix = AutocorrectEngine.shared.correction(for: currentWord) {
+                pendingAutocorrect = (original: currentWord, corrected: fix)
+                let quotedLiteral = "“\(currentWord)”"
+                var rebuilt: [String] = [quotedLiteral, fix]
+                for item in suggestions where item.caseInsensitiveCompare(fix) != .orderedSame && item.caseInsensitiveCompare(currentWord) != .orderedSame {
+                    rebuilt.append(item)
+                    if rebuilt.count >= count { break }
+                }
+                while rebuilt.count < count {
+                    rebuilt.append("")
+                }
+                suggestions = Array(rebuilt.prefix(count))
+            }
+        }
+        currentSuggestions = suggestions
     }
 
     private func refreshTopBar() {
@@ -1061,6 +1146,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             leftActions: settings.leftPinnedActions,
             rightActions: settings.rightPinnedActions,
             suggestions: currentSuggestions,
+            highlightedSuggestionIndex: pendingAutocorrect != nil ? 1 : nil,
             maxSuggestions: useFullPadLayout ? 5 : 3,
             showFloatToggle: isRegularPad,
             isFloating: isFloatingPadMode,
@@ -1286,6 +1372,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     // MARK: - KeyboardTopBarDelegate
     func topBarDidTapSuggestion(_ suggestion: String) {
         dismissAlternatives()
+
+        // Tapping the quoted literal word ("teh") keeps it verbatim and skips autocorrect for this session!
+        if suggestion.hasPrefix("“") && suggestion.hasSuffix("”") {
+            let literal = String(suggestion.dropFirst().dropLast())
+            AutocorrectEngine.shared.ignoreForSession(literal)
+            pendingAutocorrect = nil
+            lastAutocorrect = nil
+            insertText(" ")
+            refreshSuggestions()
+            refreshTopBar()
+            return
+        }
+
         if lastSwipedWordRangeLength > 0 {
             for _ in 0..<lastSwipedWordRangeLength {
                 textDocumentProxy.deleteBackward()
@@ -1304,6 +1403,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
             insertText(suggestion + " ")
         }
+        pendingAutocorrect = nil
+        lastAutocorrect = nil
         refreshSuggestions()
         refreshTopBar()
     }

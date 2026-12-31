@@ -86,6 +86,7 @@ struct TopBarCustomizerView: View {
                     Toggle("Key Press Popup Callouts", isOn: $viewModel.settings.enableKeyPopups)
                     Toggle("Haptic Feedback", isOn: $viewModel.settings.enableHaptics)
                     Toggle("Auto-Capitalize Sentences", isOn: $viewModel.settings.autoCapitalize)
+                    Toggle("Autocorrect Typos & Contractions", isOn: $viewModel.settings.enableAutocorrect)
                     Toggle("Double-Space inserts Period", isOn: $viewModel.settings.doubleSpacePeriod)
                     Picker("Appearance", selection: $viewModel.settings.appearance) {
                         ForEach(KeyboardAppearancePreference.allCases) { pref in

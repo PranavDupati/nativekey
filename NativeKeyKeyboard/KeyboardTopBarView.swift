@@ -61,6 +61,7 @@ final class KeyboardTopBarView: UIView {
         leftActions: [TopBarAction],
         rightActions: [TopBarAction],
         suggestions: [String],
+        highlightedSuggestionIndex: Int? = nil,
         maxSuggestions: Int = 3,
         showFloatToggle: Bool = false,
         isFloating: Bool = false,
@@ -96,6 +97,24 @@ final class KeyboardTopBarView: UIView {
                 button.setTitle(word, for: .normal)
             }
             button.isHidden = word.isEmpty
+
+            let isHighlightedWord = (highlightedSuggestionIndex == idx)
+            if isHighlightedWord {
+                button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .semibold)
+                button.setTitleColor(isDark ? .white : .systemBlue, for: .normal)
+                button.backgroundColor = isDark
+                    ? UIColor.white.withAlphaComponent(0.18)
+                    : UIColor.systemBlue.withAlphaComponent(0.14)
+                button.layer.cornerRadius = 9
+                button.layer.cornerCurve = .continuous
+            } else {
+                button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
+                button.setTitleColor(
+                    isDark ? UIColor.white.withAlphaComponent(0.76) : UIColor.black.withAlphaComponent(0.78),
+                    for: .normal
+                )
+                button.backgroundColor = .clear
+            }
         }
 
         for entry in actionButtons {

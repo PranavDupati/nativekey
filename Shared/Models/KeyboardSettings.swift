@@ -10,6 +10,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var enableHaptics: Bool = true
     public var enableKeyPopups: Bool = true
     public var autoCapitalize: Bool = true
+    public var enableAutocorrect: Bool = true
     public var doubleSpacePeriod: Bool = true
     public var autoCaptureClipboard: Bool = false
     public var useNativeGlassEffect: Bool = true
