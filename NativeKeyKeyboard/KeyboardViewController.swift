@@ -148,6 +148,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var cachedAutocapType: UITextAutocapitalizationType = .sentences
     private var spellCheckCache: [String: Bool] = [:]
     private var pendingRefreshScheduled: Bool = false
+    private var lastLocalMutationTime: CFTimeInterval = 0
 
     // MARK: - Layout & Views
     private let sheetContainer = UIView()
@@ -344,6 +345,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
+        let docID = safeDocumentID(of: textDocumentProxy)
+        if let docID, docID == cachedTraitsDocID,
+           (CACurrentMediaTime() - lastLocalMutationTime) < 0.25 {
+            // Host echo of our own rapid keystroke in the same field: keep cached traits warm
+            // so the next letter stays on the 1-XPC fast path, and coalesce refreshes off-path.
+            scheduleDeferredRefresh()
+            return
+        }
         invalidateFieldTraitsCache()
         cachedHasSelection = (textDocumentProxy.selectedText?.isEmpty == false)
         validateHistory()
@@ -1106,6 +1115,24 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 switch existing.initialKey.spec.kind {
                 case .backspace, .dismiss:
                     break
+                case .shift:
+                    // Chording Shift + letter at an auto-capitalized sentence start should KEEP
+                    // Shift active instead of toggling it off to lowercase (matches native iOS).
+                    lastRollover = Date()
+                    existing.committed = true
+                    existing.currentKey.setPressed(false)
+                    let incomingPoint = touch.location(in: keysSurface)
+                    let incomingIsLetter: Bool = {
+                        guard let target = nearestKey(to: incomingPoint, adaptive: false),
+                              case .character = target.spec.kind else { return false }
+                        return true
+                    }()
+                    if incomingIsLetter && shiftState == .shifted {
+                        isShiftManual = true
+                    } else {
+                        commitTap(for: existing)
+                    }
+                    scheduleDeferredRefresh()
                 default:
                     lastRollover = Date()
                     existing.committed = true
@@ -1337,7 +1364,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 let repeatFired = session.backspaceRepeatFired
                 if backspaceOwner == id { stopBackspaceRepeat() }
                 // Focus may have moved to another field while the key was held.
-                if !repeatFired, let docID = safeDocumentID(of: textDocumentProxy), session.document == docID {
+                // Compare directly so nil == nil still deletes inside Spotlight/transient fields.
+                if !repeatFired, safeDocumentID(of: textDocumentProxy) == session.document {
                     performBackspace()
                 }
 
@@ -1366,10 +1394,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 didMutate = true
 
             case .swipe:
-                session.points.append(touch.location(in: keysSurface))
+                let endPoint = touch.location(in: keysSurface)
+                session.points.append(endPoint)
                 fadeOutSwipeTrail()
-                if !finishSwipeGesture(points: session.points) {
-                    // Never drop an accidental short glide during rapid tap typing.
+                let span = hypot(endPoint.x - session.startPoint.x, endPoint.y - session.startPoint.y)
+                var arcLen: CGFloat = 0
+                if session.points.count >= 2 {
+                    for i in 1..<session.points.count {
+                        arcLen += hypot(
+                            session.points[i].x - session.points[i - 1].x,
+                            session.points[i].y - session.points[i - 1].y
+                        )
+                    }
+                }
+                let minSwipeSpan = max(42.0, averageLetterKeyWidth * 1.15)
+                let minSwipeArc = max(48.0, averageLetterKeyWidth * 1.35)
+                if (span >= minSwipeSpan || arcLen >= minSwipeArc) && finishSwipeGesture(points: session.points) {
+                    // Accepted SHARK2 swipe word.
+                } else {
+                    // Never drop or mis-decode an accidental short glide during rapid tap typing.
                     commitTap(for: session)
                 }
                 didMutate = true
@@ -1675,6 +1718,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
            let docID = cachedTraitsDocID,
            shadowDocumentID == docID {
             clearPendingEdits()
+            lastLocalMutationTime = CACurrentMediaTime()
             textDocumentProxy.insertText(text)
             let nextBefore = shadowBefore + text
             syncShadowBefore(nextBefore, document: docID)
@@ -1688,6 +1732,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             resetEditingState()
         }
         clearPendingEdits()
+        if text != "\n" { lastLocalMutationTime = CACurrentMediaTime() }
         textDocumentProxy.insertText(text)
         guard let original = pre.context else {
             resetEditingState()
@@ -1802,6 +1847,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             return
         }
         clearPendingEdits()
+        lastLocalMutationTime = CACurrentMediaTime()
         let last = textDocumentProxy.documentContextBeforeInput?.last
         let context = editContext
         textDocumentProxy.deleteBackward()
@@ -1828,7 +1874,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 try? await Task.sleep(for: .milliseconds(ticks == 0 ? 440 : 80))
                 guard !Task.isCancelled, let self, self.backspaceOwner == id,
                       let live = self.activeSessions[id], live.mode == .backspaceRepeat,
-                      let document, self.safeDocumentID(of: self.textDocumentProxy) == document else { return }
+                      self.safeDocumentID(of: self.textDocumentProxy) == document else { return }
                 ticks += 1
                 live.backspaceRepeatFired = true
                 self.performBackspace()
@@ -1975,8 +2021,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
 
         guard commit, let state, state.selectedDeleteCount > 0,
-              let currentDocID = safeDocumentID(of: textDocumentProxy),
-              currentDocID == state.documentID else { return }
+              safeDocumentID(of: textDocumentProxy) == state.documentID else { return }
 
         let chars = Array(state.beforeText)
         let count = min(state.selectedDeleteCount, chars.count)
@@ -1987,6 +2032,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let live = textDocumentProxy.documentContextBeforeInput ?? ""
         guard live.isEmpty ? shadowBefore.hasSuffix(deletedText) : live.hasSuffix(deletedText) else { return }
 
+        lastLocalMutationTime = CACurrentMediaTime()
         for _ in 0..<count {
             textDocumentProxy.deleteBackward()
         }
@@ -2012,6 +2058,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.pendingRefreshScheduled = false
+            self.cachedHasSelection = (self.textDocumentProxy.selectedText?.isEmpty == false)
             // When the top bar is hidden, skip suggestion UI work entirely so Spotlight/Messages stay silky fast.
             guard self.shouldShowTopBar else {
                 if !self.isShiftManual && self.currentPage == .letters && self.shiftState != .capsLocked {

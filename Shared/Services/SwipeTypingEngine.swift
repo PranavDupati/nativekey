@@ -217,7 +217,7 @@ public final class SwipeTypingEngine: Sendable {
         // Resample user gesture to N = 32 equidistant points (SHARK2 Sampling stage).
         var userSampled = [SIMD2<Float>](repeating: .zero, count: n)
         let userLen = resampleEquidistant(rawPts, count: n, into: &userSampled)
-        guard userLen > kw * 0.25 else { return [] }
+        guard userLen > kw * 0.65 else { return [] }
 
         // Normalized Shape-Channel copy of user trace.
         var userShape = userSampled
