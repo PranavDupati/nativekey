@@ -853,6 +853,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     // MARK: - Adaptive Dynamic Key-Target Hit Testing (AOSP LatinIME + CHI 2010 Bayesian Resizing)
+    private func isAutocorrectAllowedForField() -> Bool {
+        let proxy = textDocumentProxy
+        guard proxy.autocorrectionType != .no,
+              proxy.isSecureTextEntry != true else { return false }
+        switch proxy.keyboardType {
+        case .URL, .emailAddress, .webSearch, .numberPad, .decimalPad,
+             .phonePad, .namePhonePad, .asciiCapableNumberPad:
+            return false
+        default:
+            return true
+        }
+    }
+
     private func nearestKey(to point: CGPoint, adaptive: Bool = false) -> KeyboardGlassKeyView? {
         guard !keyViews.isEmpty,
               cachedKeyRects.count == keyViews.count,
@@ -863,10 +876,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let clamped = CGPoint(x: clampedX, y: clampedY)
 
         var priors: [Float]? = nil
-        if adaptive && currentPage == .letters {
+        if adaptive && currentPage == .letters,
+           let engine = autocorrectEngine,
+           shadowDocumentID == textDocumentProxy.documentIdentifier,
+           isAutocorrectAllowedForField() {
             let prefix = SuggestionEngine.extractCurrentWord(from: shadowBefore)
             if !prefix.isEmpty {
-                priors = (autocorrectEngine ?? AutocorrectEngine.shared).nextLetterPriors(after: prefix)
+                priors = engine.nextLetterPriors(after: prefix)
             }
         }
 
@@ -888,11 +904,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         dismissAlternatives()
 
         for touch in touches {
-            let point = touch.location(in: keysSurface)
-            guard let key = nearestKey(to: point, adaptive: currentPage == .letters) else { continue }
-
-            // True two-thumb rollover: commit any pending character/punctuation key BEFORE pressing
-            // the new key so rapid typing order (e.g. "hi, " or "th ") is always preserved!
+            // True two-thumb rollover: commit any pending character/punctuation key BEFORE resolving
+            // the new key so typing order and next-letter hitboxes stay accurate!
             for existing in activeSessions.values where existing.mode == .pending && !existing.committed {
                 switch existing.initialKey.spec.kind {
                 case .character, .comma, .period:
@@ -905,6 +918,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     break
                 }
             }
+
+            let point = touch.location(in: keysSurface)
+            guard let key = nearestKey(to: point, adaptive: currentPage == .letters) else { continue }
 
             let session = TouchSession(id: ObjectIdentifier(touch), key: key, point: point)
             activeSessions[session.id] = session
@@ -1209,12 +1225,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func applyPendingAutocorrect(trailing: String) -> Bool {
         let autoIntensity = settings.effectiveAutocorrectIntensity
         guard autoIntensity != .off,
-              textDocumentProxy.autocorrectionType != .no,
+              isAutocorrectAllowedForField(),
               textDocumentProxy.documentContextAfterInput?.first?.isLetter != true else {
             return false
         }
         let docID = textDocumentProxy.documentIdentifier
-        let before = textDocumentProxy.documentContextBeforeInput ?? (shadowDocumentID == docID ? shadowBefore : "")
+        let hostBefore = textDocumentProxy.documentContextBeforeInput
+        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (shadowDocumentID == docID ? shadowBefore : "")
         guard let currentWord = AutocorrectEngine.candidate(in: before) else {
             return false
         }
@@ -1226,10 +1243,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if autocorrectEngine == nil { autocorrectEngine = .shared }
             fix = autocorrectEngine?.correction(for: currentWord, intensity: autoIntensity)
         }
-        guard let corrected = fix, currentWord != corrected else {
+        guard let corrected = fix, currentWord != corrected,
+              replaceSuffix(currentWord, with: corrected + trailing) else {
             return false
         }
-        replaceSuffix(currentWord, with: corrected + trailing)
         lastAutocorrect = (original: currentWord, corrected: corrected, trailing: trailing)
         return true
     }
@@ -1277,7 +1294,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         guard let word = candidates.first else { return }
 
         // Insert leading space automatically when continuing after a word.
-        let before = textDocumentProxy.documentContextBeforeInput ?? ""
+        let docID = textDocumentProxy.documentIdentifier
+        let hostBefore = textDocumentProxy.documentContextBeforeInput
+        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (shadowDocumentID == docID ? shadowBefore : "")
         let needsSpace = !before.isEmpty && !before.hasSuffix(" ") && !before.hasSuffix("\n")
         let insertion = (needsSpace ? " " : "") + word
         insertText(insertion)
@@ -1375,11 +1394,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     // A suggestion or history operation may outlive the text it was created for.
-    private func replaceSuffix(_ old: String, with new: String, recording: Bool = true) {
+    @discardableResult
+    private func replaceSuffix(_ old: String, with new: String, recording: Bool = true) -> Bool {
         guard let context = editContext,
               old.isEmpty || textDocumentProxy.documentContextBeforeInput?.hasSuffix(old) == true else {
             resetEditingState()
-            return
+            return false
         }
         if context != historyContext { historyTracker.reset() }
         clearPendingEdits()
@@ -1387,10 +1407,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if !new.isEmpty { textDocumentProxy.insertText(new) }
         guard let updated = editContext, updated.document == context.document else {
             resetEditingState()
-            return
+            return true
         }
         if recording { historyTracker.recordReplacement(of: old, with: new) }
         historyContext = updated
+        return true
     }
 
     private func replayHistory(undo: Bool) {
@@ -1621,9 +1642,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         for _ in 0..<count {
             textDocumentProxy.deleteBackward()
         }
-        historyTracker.recordDelete(deletedText)
         if shadowDocumentID == state.documentID && shadowBefore.hasSuffix(deletedText) {
             shadowBefore.removeLast(deletedText.count)
+        }
+        if let updated = editContext, updated.document == state.documentID {
+            historyTracker.recordDelete(deletedText)
+            historyContext = updated
+        } else {
+            resetEditingState()
         }
         pendingAutocorrect = nil
         lastAutocorrect = nil
@@ -1643,7 +1669,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func refreshSuggestions() {
         pendingAutocorrect = nil
-        let snap = readEditSnapshot()
+        let docID = textDocumentProxy.documentIdentifier
+        let snap = readEditSnapshot(updateShadow: false)
+        if shadowDocumentID != docID || !textDocumentProxy.hasText || snap.before?.isEmpty == false {
+            syncShadowBefore(snap.before, document: docID)
+        }
         let context = snap.context
         if let swipedWord, let context, context == suggestionContext,
            snap.before?.hasSuffix(swipedWord) == true {
@@ -1656,10 +1686,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         var suggestions = suggestionEngine.suggestions(for: before, maxCount: count)
 
         let autoIntensity = settings.effectiveAutocorrectIntensity
-        let effectiveBefore = (snap.before?.isEmpty == false) ? snap.before : (shadowDocumentID == textDocumentProxy.documentIdentifier ? shadowBefore : snap.before)
+        let effectiveBefore = (snap.before?.isEmpty == false) ? snap.before : (shadowDocumentID == docID ? shadowBefore : snap.before)
         if autoIntensity != .off,
-           typedWordDocument == textDocumentProxy.documentIdentifier,
-           textDocumentProxy.autocorrectionType != .no,
+           typedWordDocument == docID,
+           isAutocorrectAllowedForField(),
            snap.after?.first?.isLetter != true,
            let effectiveBefore, let currentWord = AutocorrectEngine.candidate(in: effectiveBefore) {
             if autocorrectEngine == nil { autocorrectEngine = .shared }
@@ -1900,6 +1930,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func toggleDrawer(_ mode: DrawerMode) {
         dismissAlternatives()
         drawerMode = (drawerMode == mode) ? .none : mode
+        if drawerMode != .none {
+            stopBackspaceRepeat()
+            cancelLongPress()
+            hideCallout()
+            for session in activeSessions.values {
+                session.currentKey.setPressed(false)
+                session.initialKey.setPressed(false)
+                session.initialKey.resetFlick(committed: false)
+            }
+            activeSessions.removeAll()
+        }
         keysSurface.isHidden = (drawerMode != .none)
         clipboardDrawer.isHidden = (drawerMode != .clipboard)
         emojiDrawer.isHidden = (drawerMode != .emoji)
@@ -1926,7 +1967,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             [[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true]
         )
         let saved = clipboardStore.add(text, sourceNote: "Copied")
-        clipboardStatusMessage = saved ? "Copied to clipboard history." : "Copied. History full."
+        clipboardStatusMessage = saved ? "Copied to clipboard history." : "Copied. Clip may be too large or history is full."
     }
 
     private func captureCurrentPasteboard(silent: Bool) {
@@ -1947,7 +1988,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let saved = clipboardStore.add(text, sourceNote: "Clipboard")
             clipboardStatusMessage = silent ? nil : (saved
                 ? "Saved current clipboard locally."
-                : "History full. Unpin a clip before saving.")
+                : "Clip may be too large, or unpin a clip first.")
         } else if !silent {
             clipboardStatusMessage = "Clipboard is empty or contains non-text content."
         }
@@ -2058,8 +2099,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     func clipboardDrawerDidTogglePin(_ item: ClipboardItem) {
-        clipboardStore.togglePin(item)
-        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: nil)
+        let updated = clipboardStore.togglePin(item)
+        let status = updated ? nil : "Pin limit reached. Unpin a clip first."
+        clipboardDrawer.update(items: clipboardStore.items, isDark: isDarkTheme, hasFullAccess: hasFullAccess, statusMessage: status)
     }
 
     func clipboardDrawerDidDelete(_ item: ClipboardItem) {

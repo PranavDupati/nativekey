@@ -313,7 +313,7 @@ public final class AutocorrectEngine: Sendable {
     public static func candidate(in context: String) -> String? {
         guard let last = context.last, last.isLetter else { return nil }
         let token = context.reversed().prefix { !$0.isWhitespace }
-        guard !token.contains(where: { "@#./_:\\".contains($0) || $0.isNumber }) else { return nil }
+        guard !token.contains(where: { "@#./_:\\-".contains($0) || $0.isNumber }) else { return nil }
         let word = SuggestionEngine.extractCurrentWord(from: context)
         return word.isEmpty ? nil : word
     }
@@ -484,16 +484,7 @@ public final class AutocorrectEngine: Sendable {
                     probeDeletes(hash: delHash, maxHits: intensity == .aggressive ? 16 : 10)
                 }
 
-                // (c) SymSpell LookupCompound-style missing-space splitting (e.g. "inthe" -> "in the",
-                //     "thankyou" -> "thank you") when no exact or close edit-1 fix was found.
-                if (bestIdx < 0 || bestScore > 1.05) && len >= 4 && len <= 16 && intensity != .light {
-                    if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
-                        let preserved = applyCase(of: rawWord, to: split)
-                        return preserved == rawWord ? nil : preserved
-                    }
-                }
-
-                // (d) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
+                // (c) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
                 //     against our existing exact + delete-1 tables (restricted to top 10,000 common English words).
                 if allowEdit2 && (bestIdx < 0 || bestScore > 1.15) {
                     for s1 in 0..<(len - 1) {
@@ -511,12 +502,20 @@ public final class AutocorrectEngine: Sendable {
                     }
                 }
 
-                // (e) Peter Norvig edits1 fallback for rare words ranked 16k...25k (adjacent transpositions &
+                // (d) Peter Norvig edits1 fallback for rare words ranked 16k...25k (adjacent transpositions &
                 //     single-character substitutions directly against exactTable — zero extra RAM!).
                 if bestIdx < 0 && intensity != .light && len >= 4 {
                     if let norvig = findNorvigTransposition(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
                         let preserved = applyCase(of: rawWord, to: norvig)
                         return preserved == rawWord ? nil : preserved
+                    }
+                }
+
+                // (e) SymSpell LookupCompound-style missing-space splitting for lowercase words only when
+                //     no single-word correction was found (keeps proper nouns and typos intact).
+                if bestIdx < 0 && !hasUpper && len >= 4 && len <= 16 && intensity != .light {
+                    if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
+                        return split == rawWord ? nil : split
                     }
                 }
 
@@ -531,14 +530,14 @@ public final class AutocorrectEngine: Sendable {
     }
 
     // MARK: - Lookup Helpers
-    /// SymSpell LookupCompound-style 2-word split for missed spaces (e.g. "thankyou" -> "thank you").
-    /// Requires both halves to be high-frequency words (`idx < 2,500`) so real compounds stay intact.
+    /// SymSpell LookupCompound-style 2-word split for missed spaces (e.g. "fromthe" -> "from the").
+    /// Requires both halves to be very common words (`idx < 1,200`, sum `< 700`) so compounds stay intact.
     private func findCompoundSplit(bytes: UnsafePointer<UInt8>, length: Int, arenaBase: UnsafePointer<UInt8>) -> String? {
         guard length >= 4 else { return nil }
         var bestScore = Int.max
         var bestLeft: Int = -1
         var bestRight: Int = -1
-        let maxRank = 2_500
+        let maxRank = 1_200
 
         for split in 2...(length - 2) {
             let leftBuf = UnsafeBufferPointer(start: bytes, count: split)
@@ -555,7 +554,7 @@ public final class AutocorrectEngine: Sendable {
                 bestRight = rIdx
             }
         }
-        guard bestLeft >= 0, bestRight >= 0, bestScore < 1_800 else { return nil }
+        guard bestLeft >= 0, bestRight >= 0, bestScore < 700 else { return nil }
         let lStart = Int(offsets[bestLeft])
         let lLen = Int(lengths[bestLeft])
         let rStart = Int(offsets[bestRight])
@@ -854,9 +853,16 @@ public final class AutocorrectEngine: Sendable {
     ]
 
     private static let extraValidWords: [String] = [
-        "nativekey", "apple", "iphone", "ipad", "ipados", "ios", "macos", "xcode", "swift", "github",
-        "gmail", "whatsapp", "instagram", "reddit", "discord", "youtube", "spotify", "netflix",
-        "uber", "obsidian", "gemini", "testflight", "clipboard", "autocorrect", "symspell",
+        "cannot", "nativekey", "apple", "iphone", "ipad", "ipados", "ios", "macos", "watchos", "icloud",
+        "xcode", "swift", "swiftui", "kotlin", "github", "gitlab", "openai", "facebook", "macbook", "airplay",
+        "airpods", "linkedin", "whatsapp", "instagram", "reddit", "discord", "youtube", "spotify", "netflix",
+        "tiktok", "snapchat", "paypal", "gmail", "uber", "obsidian", "gemini", "testflight",
+        "backend", "frontend", "readme", "fallback", "hotkey", "texting", "dataset", "onboard", "passcode",
+        "roadmap", "runtime", "signup", "login", "logout", "testcase", "wellbeing", "whitespace", "worktree",
+        "trackpad", "keycap", "toolbar", "tooltip", "checkbox", "dropdown", "sidebar", "endpoint", "filename",
+        "username", "autofill", "popup", "podcast", "clipboard", "autocorrect", "symspell",
+        "api", "cpu", "gpu", "css", "html", "sql", "json", "jpeg", "url", "urls", "yaml", "xml", "sdk",
+        "cli", "vpn", "http", "https", "usb", "pdf", "tcp", "udp",
         "ok", "okay", "yeah", "yep", "nope", "nah", "lol", "lmao", "brb", "tbh", "imo", "idk",
         "omg", "bro", "brother", "dude", "yo", "hey", "hi", "hiya", "vibecoded", "vibe", "repo",
         "commit", "push", "pull", "branch", "merge", "fork", "pr", "screenshots", "wifi", "bluetooth",

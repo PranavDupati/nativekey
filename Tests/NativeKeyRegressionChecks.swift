@@ -73,9 +73,27 @@ struct NativeKeyRegressionChecks {
         precondition(engine.correction(for: "Teh") == "The")
         precondition(engine.correction(for: "dont") == "don't")
         for literal in ["ID", "ill", "lets", "GitHub", "café", "Tom's", "Friday's", "'hello",
-                        "Tom’s", "Friday’s", "‘hello", "’hello"] {
-            precondition(engine.correction(for: literal) == nil)
+                        "Tom’s", "Friday’s", "‘hello", "’hello",
+                        "cannot", "css", "api", "cpu", "gpu", "sql", "json", "url", "yaml",
+                        "backend", "frontend", "readme", "fallback", "hotkey", "texting",
+                        "icloud", "watchos", "Facebook", "Macbook", "Airplay", "Margot", "Sanand",
+                        "dataset", "onboard", "passcode", "roadmap", "runtime", "signup",
+                        "testcase", "wellbeing", "whitespace", "worktree"] {
+            precondition(engine.correction(for: literal) == nil, "unexpected edit for \(literal)")
+            precondition(engine.correction(for: literal, intensity: .light) == nil, "unexpected light edit for \(literal)")
         }
+        precondition(engine.correction(for: "inthe") == "in the")
+        precondition(engine.correction(for: "onthe") == "on the")
+        precondition(engine.correction(for: "tothe") == "to the")
+        precondition(engine.correction(for: "thankyou") == "thank you")
+        precondition(engine.correction(for: "alot") == "a lot")
+        precondition(engine.correction(for: "ofcourse") == "of course")
+        precondition(engine.correction(for: "idont") == "I don't")
+        precondition(engine.correction(for: "IDONT") == "I DON'T")
+        precondition(engine.correction(for: "forumlate")?.contains(" ") != true)
+        precondition(engine.correction(for: "coolset")?.contains(" ") != true)
+        precondition(engine.correction(for: "audiotry")?.contains(" ") != true)
+        precondition(engine.correction(for: "overtrue")?.contains(" ") != true)
         precondition(engine.nextLetterPriors(after: "") == nil)
         precondition(engine.nextLetterPriors(after: "éa") == nil)
         for prefix in ["q", "th", "THI", "abcdefghijklmnop"] {
@@ -84,7 +102,7 @@ struct NativeKeyRegressionChecks {
             precondition(abs(priors.reduce(0, +) - 1) < 0.0001)
         }
         checkTapTargets()
-        for context in ["a@teh", "https://teh", "a_teh", "#teh", "file.teh", "v2teh", "teh "] {
+        for context in ["a@teh", "https://teh", "a_teh", "#teh", "file.teh", "v2teh", "teh ", "wi-fi", "non-teh"] {
             precondition(AutocorrectEngine.candidate(in: context) == nil)
         }
         precondition(AutocorrectEngine.candidate(in: "type teh") == "teh")
