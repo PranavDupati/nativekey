@@ -184,6 +184,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             _ = AutocorrectEngine.shared
         }
 
+        ensureSettingsActionAccessible(&settings)
         applyHeightConstraint()
         applyTheme()
         rebuildKeys()
@@ -193,7 +194,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        let newSettings = SharedStore.shared.loadSettings()
+        var newSettings = SharedStore.shared.loadSettings()
+        ensureSettingsActionAccessible(&newSettings)
         let needsRebuild = keyViews.isEmpty ||
             newSettings.showCommaAndPeriod != settings.showCommaAndPeriod ||
             newSettings.iPadFloatingMode != settings.iPadFloatingMode
@@ -1432,6 +1434,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
         }
         currentSuggestions = suggestions
+    }
+
+    /// On free Personal Team builds (no App Group), the in-keyboard Quick Settings drawer
+    /// is the only way to change live keyboard settings, so migrate older saved configs that
+    /// predate `.settings` (e.g. `rightPinnedActions == [.undo]`) to always expose the gear icon.
+    private func ensureSettingsActionAccessible(_ target: inout KeyboardSettings) {
+        guard !SharedStore.shared.isUsingAppGroup else { return }
+        if target.leftPinnedActions.prefix(2).contains(.settings) ||
+            target.rightPinnedActions.prefix(2).contains(.settings) {
+            return
+        }
+        target.leftPinnedActions.removeAll { $0 == .settings }
+        target.rightPinnedActions.removeAll { $0 == .settings }
+        if target.rightPinnedActions.count < 2 {
+            target.rightPinnedActions.append(.settings)
+        } else {
+            target.rightPinnedActions.insert(.settings, at: 1)
+        }
+        SharedStore.shared.saveSettings(target)
     }
 
     private func refreshTopBar() {
