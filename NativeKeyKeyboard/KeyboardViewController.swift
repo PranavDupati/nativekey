@@ -118,6 +118,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let sheetContainer = UIView()
     private var sheetGlassView: UIVisualEffectView?
     private let sheetRimLayer = CAShapeLayer()
+    private let topBarContainer = UIStackView()
     private let topBarView = KeyboardTopBarView()
     private let inputModeButton = UIButton(type: .system)
     private let keysSurface = KeyboardKeysSurface()
@@ -344,19 +345,26 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         buttonWidth.priority = .defaultHigh
         buttonWidth.isActive = true
 
-        let bar = UIStackView(arrangedSubviews: [inputModeButton, topBarView])
-        bar.translatesAutoresizingMaskIntoConstraints = false
-        sheetContainer.addSubview(bar)
+        topBarContainer.arrangedSubviews.forEach { topBarContainer.removeArrangedSubview($0); $0.removeFromSuperview() }
+        topBarContainer.axis = .horizontal
+        topBarContainer.alignment = .fill
+        topBarContainer.distribution = .fill
+        topBarContainer.spacing = 0
+        topBarContainer.addArrangedSubview(inputModeButton)
+        topBarContainer.addArrangedSubview(topBarView)
+        topBarContainer.translatesAutoresizingMaskIntoConstraints = false
+        sheetContainer.addSubview(topBarContainer)
         NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 2),
-            bar.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 40)
+            topBarContainer.topAnchor.constraint(equalTo: sheetContainer.topAnchor, constant: 2),
+            topBarContainer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
+            topBarContainer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
+            topBarContainer.heightAnchor.constraint(equalToConstant: 40)
         ])
     }
 
     private func setupKeysSurface() {
         keysSurface.translatesAutoresizingMaskIntoConstraints = false
+        keysSurface.clipsToBounds = true
         sheetContainer.addSubview(keysSurface)
 
         keysSurface.onTouchesBegan = { [weak self] touches, event in self?.surfaceTouchesBegan(touches, with: event) }
@@ -373,7 +381,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keysSurface.layer.addSublayer(swipeTrailLayer)
 
         NSLayoutConstraint.activate([
-            keysSurface.topAnchor.constraint(equalTo: topBarView.bottomAnchor, constant: 2),
+            keysSurface.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor, constant: 2),
             keysSurface.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             keysSurface.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
             keysSurface.bottomAnchor.constraint(equalTo: sheetContainer.bottomAnchor, constant: -2)
@@ -397,17 +405,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         sheetContainer.addSubview(settingsDrawer)
 
         NSLayoutConstraint.activate([
-            clipboardDrawer.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            clipboardDrawer.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor),
             clipboardDrawer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             clipboardDrawer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
             clipboardDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor),
 
-            emojiDrawer.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            emojiDrawer.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor),
             emojiDrawer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             emojiDrawer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
             emojiDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor),
 
-            settingsDrawer.topAnchor.constraint(equalTo: topBarView.bottomAnchor),
+            settingsDrawer.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor),
             settingsDrawer.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             settingsDrawer.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
             settingsDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor)
@@ -676,9 +684,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         let sidePadding: CGFloat = useFullPadLayout ? 8.0 : 6.0
         let horizontalGap: CGFloat = useFullPadLayout ? 7.5 : 5.5
-        let verticalGap: CGFloat = useFullPadLayout ? 8.5 : 9.5
+        let verticalGap: CGFloat = useFullPadLayout ? 8.5 : (bounds.height < 180 ? 7.0 : 9.5)
         let usableWidth = bounds.width - sidePadding * 2
-        let rowHeight = floor((bounds.height - verticalGap * CGFloat(rowCount - 1) - 4) / CGFloat(rowCount))
+        // Guard against transient oversized host heights (e.g. Spotlight opening frame)
+        // that would otherwise inflate rows and clip Row 4 off the bottom of the keyboard.
+        let viewAvailable = view.bounds.height - topBarContainer.frame.maxY - 4
+        let effectiveHeight = (viewAvailable > 10) ? min(bounds.height, viewAvailable) : bounds.height
+        let rawRowHeight = floor((effectiveHeight - verticalGap * CGFloat(rowCount - 1) - 4) / CGFloat(rowCount))
+        let maxRowHeight: CGFloat = useFullPadLayout ? 56.0 : 46.0
+        let rowHeight = max(28.0, min(maxRowHeight, rawRowHeight))
         let rowsData = currentRowsData()
 
         keyCentersByChar.removeAll(keepingCapacity: true)

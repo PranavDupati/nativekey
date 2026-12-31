@@ -89,12 +89,14 @@ final class KeyboardGlassKeyView: UIView {
     /// Updates flick visuals directly without triggering a synchronous layout pass during 120 Hz drags.
     /// Mimics native iPadOS: the secondary glyph is rendered at full letter font size (scaled down at rest
     /// for razor-sharp pixels) and glides down to replace the main letter as it fades completely out.
+    /// Scales proportionally so flick labels never collide with the main letter on compact (34 pt) or tall keys.
     private func applyFlickGeometry() {
-        let isCompact = bounds.height < 48
-        let fullFontSize: CGFloat = isCompact ? 20.5 : 22.0
-        let restScale: CGFloat = isCompact ? 0.46 : 0.52
-        let restCenterY: CGFloat = isCompact ? 8.5 : 11.5
-        let activeCenterY: CGFloat = bounds.height * 0.46
+        let h = bounds.height
+        guard h > 8 else { return }
+        let fullFontSize: CGFloat = max(16.0, min(22.0, h * 0.45))
+        let restScale: CGFloat = h < 38 ? 0.42 : (h < 46 ? 0.45 : 0.48)
+        let restCenterY: CGFloat = h * 0.20
+        let activeCenterY: CGFloat = h * 0.47
         let p = flickProgress
 
         flickLabelView.font = .systemFont(ofSize: fullFontSize, weight: .regular)
@@ -108,12 +110,19 @@ final class KeyboardGlassKeyView: UIView {
         flickLabelView.textColor = (p > 0.35) ? flickColor : restFlickColor
         flickLabelView.alpha = 1.0
 
-        let titleBaseY: CGFloat = bounds.height * (isCompact ? 0.26 : 0.29)
+        let mainFontSize: CGFloat = h < 38 ? 17.5 : (h < 46 ? 20.5 : 22.0)
+        switch spec.kind {
+        case .character, .comma, .period:
+            titleLabel.font = .systemFont(ofSize: mainFontSize, weight: .regular)
+        default:
+            break
+        }
+        let titleBaseY: CGFloat = h * 0.30
         titleLabel.frame = CGRect(
             x: 2,
-            y: titleBaseY + p * (bounds.height * 0.20),
+            y: titleBaseY + p * (h * 0.18),
             width: bounds.width - 4,
-            height: bounds.height * 0.66
+            height: h * 0.66
         )
         // Completely fade out the main letter (matching native iPadOS frames) so only the promoted glyph shows.
         titleLabel.alpha = max(0.0, 1.0 - p * 1.45)

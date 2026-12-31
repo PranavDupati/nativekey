@@ -10,6 +10,8 @@ protocol EmojiDrawerDelegate: AnyObject {
 final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     weak var delegate: EmojiDrawerDelegate?
 
+    private let abcButton = UIButton(type: .system)
+    private let deleteButton = UIButton(type: .system)
     private let categoryStack = UIStackView()
     private let collectionView: UICollectionView
     private var selectedCategoryIndex = 0
@@ -40,7 +42,6 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
         header.translatesAutoresizingMaskIntoConstraints = false
         addSubview(header)
 
-        let abcButton = UIButton(type: .system)
         abcButton.setTitle("ABC", for: .normal)
         abcButton.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
         abcButton.translatesAutoresizingMaskIntoConstraints = false
@@ -55,7 +56,6 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
         categoryStack.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(categoryStack)
 
-        let deleteButton = UIButton(type: .system)
         deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
         deleteButton.addAction(UIAction { [weak self] _ in
@@ -85,6 +85,8 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
 
             categoryStack.centerXAnchor.constraint(equalTo: header.centerXAnchor),
             categoryStack.centerYAnchor.constraint(equalTo: header.centerYAnchor),
+            categoryStack.leadingAnchor.constraint(greaterThanOrEqualTo: abcButton.trailingAnchor, constant: 8),
+            categoryStack.trailingAnchor.constraint(lessThanOrEqualTo: deleteButton.leadingAnchor, constant: -8),
 
             collectionView.topAnchor.constraint(equalTo: header.bottomAnchor, constant: 6),
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
@@ -97,6 +99,9 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
 
     func applyTheme(isDark: Bool) {
         self.isDarkTheme = isDark
+        let fg = isDark ? UIColor.white.withAlphaComponent(0.88) : UIColor.black.withAlphaComponent(0.82)
+        abcButton.setTitleColor(fg, for: .normal)
+        deleteButton.tintColor = fg
         rebuildCategories()
         collectionView.reloadData()
     }
