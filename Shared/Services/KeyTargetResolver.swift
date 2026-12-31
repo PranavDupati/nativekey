@@ -69,7 +69,7 @@ public enum KeyTargetResolver {
         let inv2SigmaX2 = 1.0 / (2.0 * sigmaX * sigmaX)
         let inv2SigmaY2 = 1.0 / (2.0 * sigmaY * sigmaY)
         let maxSearchDistSq = (keyWidth * 1.15) * (keyWidth * 1.15)
-        let priorWeight: Float = 0.10
+        let priorWeight: Float = 0.22
 
         var bestIdx = geometricIdx
         var bestScore: Float = -.greatestFiniteMagnitude

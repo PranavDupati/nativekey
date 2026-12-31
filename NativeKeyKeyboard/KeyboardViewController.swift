@@ -139,7 +139,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var swipedWord: String?
     private var activeSessions: [ObjectIdentifier: TouchSession] = [:]
     // Cached per-field traits & spell-check results eliminate synchronous XPC/UITextChecker stalls per keystroke.
+    private static let documentIdentifierSelector = NSSelectorFromString("documentIdentifier")
     private var cachedTraitsDocID: UUID?
+    private var cachedHasSelection: Bool = false
     private var cachedAutocorrectAllowed: Bool = true
     private var cachedAutocapType: UITextAutocapitalizationType = .sentences
     private var spellCheckCache: [String: Bool] = [:]
@@ -340,16 +342,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     override func textDidChange(_ textInput: (any UITextInput)?) {
         super.textDidChange(textInput)
         invalidateFieldTraitsCache()
+        cachedHasSelection = (textDocumentProxy.selectedText?.isEmpty == false)
         validateHistory()
         updateAutoCapitalization()
-        refreshSuggestions()
+        if shouldShowTopBar || settings.effectiveAutocorrectIntensity != .off {
+            refreshSuggestions()
+        }
         updateReturnKeyAppearance()
         // Hosts such as Spotlight ask for a dark keyboard per field, whatever the system theme.
         if appliedDark != isDarkTheme {
             applyTheme()
             refreshKeyColorsAndLabels()
         }
-        refreshTopBar()
+        if shouldShowTopBar {
+            refreshTopBar()
+        }
     }
 
     // MARK: - Setup
@@ -981,6 +988,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     // MARK: - Adaptive Dynamic Key-Target Hit Testing (AOSP LatinIME + CHI 2010 Bayesian Resizing)
     private func invalidateFieldTraitsCache() {
         cachedTraitsDocID = nil
+        cachedHasSelection = false
     }
 
     /// Safely reads `UITextDocumentProxy.documentIdentifier`.
@@ -988,10 +996,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     /// during Spotlight and rapid focus transitions — calling the Swift getter directly crashes with
     /// `EXC_BREAKPOINT` inside `UUID._unconditionallyBridgeFromObjectiveC(nil)`.
     private func safeDocumentID(of proxy: UITextDocumentProxy) -> UUID? {
-        let sel = NSSelectorFromString("documentIdentifier")
         guard let obj = proxy as? NSObject,
-              obj.responds(to: sel),
-              let result = obj.perform(sel)?.takeUnretainedValue() else {
+              obj.responds(to: Self.documentIdentifierSelector),
+              let result = obj.perform(Self.documentIdentifierSelector)?.takeUnretainedValue() else {
             return nil
         }
         return result as? UUID
@@ -1040,9 +1047,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             guard adaptive, currentPage == .letters,
                   settings.effectiveAutocorrectIntensity != .off,
                   let engine = autocorrectEngine,
-                  let docID = safeDocumentID(of: textDocumentProxy),
-                  shadowDocumentID == docID,
-                  isAutocorrectAllowedForField() else { return nil }
+                  cachedTraitsDocID != nil,
+                  shadowDocumentID == cachedTraitsDocID,
+                  cachedAutocorrectAllowed else { return nil }
             let prefix = SuggestionEngine.extractCurrentWord(from: shadowBefore)
             return prefix.isEmpty ? nil : engine.nextLetterPriors(after: prefix)
         }
@@ -1086,7 +1093,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let point = touch.location(in: keysSurface)
             guard let key = nearestKey(to: point, adaptive: currentPage == .letters) else { continue }
 
-            let session = TouchSession(id: ObjectIdentifier(touch), key: key, point: point, document: safeDocumentID(of: textDocumentProxy))
+            let session = TouchSession(id: ObjectIdentifier(touch), key: key, point: point, document: cachedTraitsDocID)
             activeSessions[session.id] = session
             key.setPressed(true)
 
@@ -1361,7 +1368,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         switch key.spec.kind {
         case .character(let text):
             insertKeyText(text)
-            typedWordDocument = safeDocumentID(of: textDocumentProxy)
+            typedWordDocument = cachedTraitsDocID ?? safeDocumentID(of: textDocumentProxy)
             if shiftState == .shifted {
                 setShiftStateInPlace(.lowercase)
             }
@@ -1415,6 +1422,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             // A capital in the middle of a sentence is a name.
             let lead = before.dropLast(word.count).trimmingCharacters(in: .whitespaces)
             if word.first?.isUppercase == true, let last = lead.last, !".!?\n".contains(last) { return true }
+            if word.count <= 2 { return false }
             if let cached = self.spellCheckCache[word] { return cached }
             let range = NSRange(location: 0, length: word.utf16.count)
             let valid = ["en_US", "en_GB"].contains { language in
@@ -1591,6 +1599,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func insertText(_ text: String) {
+        // Ultra-fast single-character path: when field identity and selection state are already
+        // cached (updated on viewWillAppear/textDidChange), call ONLY proxy.insertText(text) —
+        // zero pre-insert and zero post-insert synchronous XPC round-trips!
+        if text.count == 1, text != "\n",
+           !cachedHasSelection,
+           let docID = cachedTraitsDocID,
+           shadowDocumentID == docID {
+            clearPendingEdits()
+            textDocumentProxy.insertText(text)
+            let nextBefore = shadowBefore + text
+            syncShadowBefore(nextBefore, document: docID)
+            historyTracker.recordInsert(text)
+            historyContext = EditContext(document: docID, before: nextBefore.hashValue, after: nil)
+            return
+        }
+
         let pre = readEditSnapshot()
         if let historyContext, historyContext != pre.context {
             resetEditingState()
@@ -1920,6 +1944,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.pendingRefreshScheduled = false
+            // When the top bar is hidden, skip suggestion UI work entirely so Spotlight/Messages stay silky fast.
+            guard self.shouldShowTopBar else {
+                if !self.isShiftManual && self.currentPage == .letters && self.shiftState != .capsLocked {
+                    self.updateAutoCapitalization(usingBefore: self.shadowBefore)
+                }
+                return
+            }
             self.refreshSuggestions()
             self.refreshTopBar()
         }
