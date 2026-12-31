@@ -54,9 +54,9 @@ public enum KeyTargetResolver {
         // Non-letter keys always stay strictly geometric.
         guard letterIndices[geometricIdx] >= 0, keyWidth > 12 else { return geometricIdx }
 
-        // 2. If the touch landed solidly inside the center of the keycap, trust geometry 100%.
+        // 2. If the touch landed solidly inside the central 72% of the keycap, trust geometry 100%.
         let cell = hitRects[geometricIdx]
-        if cell.insetBy(dx: keyWidth * 0.10, dy: cell.height * 0.10).contains(point) {
+        if cell.insetBy(dx: keyWidth * 0.14, dy: cell.height * 0.14).contains(point) {
             return geometricIdx
         }
         // Computing priors scans the dictionary, so only do it for an ambiguous touch.
@@ -69,7 +69,7 @@ public enum KeyTargetResolver {
         let inv2SigmaX2 = 1.0 / (2.0 * sigmaX * sigmaX)
         let inv2SigmaY2 = 1.0 / (2.0 * sigmaY * sigmaY)
         let maxSearchDistSq = (keyWidth * 1.15) * (keyWidth * 1.15)
-        let priorWeight: Float = 0.22
+        let priorWeight: Float = 0.28
 
         var bestIdx = geometricIdx
         var bestScore: Float = -.greatestFiniteMagnitude

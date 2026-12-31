@@ -376,7 +376,8 @@ public final class AutocorrectEngine: Sendable {
         guard allASCII else { return nil }
 
         let lower = rawWord.lowercased()
-        let isIgnored = ignoredWordsInSession.withLock { $0.contains(lower) } ||
+        let isIgnored = Self.protectedSlang.contains(lower) ||
+            ignoredWordsInSession.withLock { $0.contains(lower) } ||
             learnedWords.withLock { $0.contains(lower) }
         if isIgnored { return nil }
 
@@ -525,6 +526,33 @@ public final class AutocorrectEngine: Sendable {
                                 }
                             }
                             probeDeletes(hash: h2, maxHits: 8, maxRank: 10_000)
+                        }
+                    }
+                }
+
+                // (d) Compact top-6,000 QWERTY-adjacent multi-typo fallback for lowercase longer words (len >= 6)
+                //     when SymSpell + edits1 + compound split found nothing (e.g. "ketoars" -> "keyboard").
+                //     Skips capitalized proper names so words like "Sanand" or "Pranav" are never mangled.
+                if bestIdx < 0, len >= 6, len <= 16, (intensity == .balanced || intensity == .aggressive),
+                   rawWord.first?.isUppercase != true,
+                   let firstByte = inputPtr.baseAddress?[0], !isProtected(rawWord) {
+                    let scanLimit = min(offsets.count, 6_000)
+                    let fuzzyCap: Float = intensity == .aggressive ? 2.55 : 2.35
+                    for idx in 0..<scanLimit {
+                        guard freqBoosts[idx] >= 0 else { continue }
+                        let candLen = Int(lengths[idx])
+                        guard abs(len - candLen) <= 1 else { continue }
+                        let candStart = Int(offsets[idx])
+                        guard arenaBase[candStart] == firstByte else { continue }
+                        let cost = Self.damerauLevenshteinBytes(
+                            a: inputPtr.baseAddress!, aLen: len,
+                            b: arenaBase + candStart, bLen: candLen
+                        )
+                        guard cost <= fuzzyCap else { continue }
+                        let score = cost - freqBoosts[idx] * 2.2
+                        if score < bestScore {
+                            bestScore = score
+                            bestIdx = idx
                         }
                     }
                 }
@@ -804,6 +832,12 @@ public final class AutocorrectEngine: Sendable {
     }
 
     // MARK: - Contractions & High-Frequency Typos
+    /// Common texting abbreviations & slang that must never be mangled by autocorrect.
+    private static let protectedSlang: Set<String> = [
+        "idk", "btw", "tbh", "fyi", "imo", "imho", "rn", "omg", "brb", "gtg",
+        "plz", "pls", "ngl", "smh", "irl", "thx", "tysm", "lmk", "ttyl", "wya"
+    ]
+
     /// Contractions without their apostrophe that are also ordinary words.
     private static let literalWords: Set<String> = ["id", "ill", "lets"]
 
@@ -840,7 +874,10 @@ public final class AutocorrectEngine: Sendable {
         "jsut": "just", "becuase": "because", "becasue": "because", "recieve": "receive",
         "beleive": "believe", "freind": "friend", "definately": "definitely", "definatly": "definitely",
         "seperate": "separate", "occured": "occurred", "tommorrow": "tomorrow", "tomorow": "tomorrow",
-        "alwyas": "always", "proably": "probably", "probally": "probably", "relaly": "really",
+        "alwyas": "always", "proably": "probably", "probally": "probably", "probly": "probably",
+        "definitly": "definitely", "literaly": "literally", "basicaly": "basically",
+        "normaly": "normally", "usualy": "usually", "finaly": "finally", "diffrently": "differently",
+        "relaly": "really",
         "realy": "really", "acutally": "actually", "actualy": "actually", "untill": "until",
         "thnaks": "thanks", "thansk": "thanks", "tpying": "typing", "keybord": "keyboard",
         "keybaord": "keyboard", "swpie": "swipe", "mesage": "message", "somthing": "something",

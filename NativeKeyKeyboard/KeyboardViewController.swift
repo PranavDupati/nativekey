@@ -268,6 +268,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         currentPage = startPage
         showingPredictions = false
         invalidateFieldTraitsCache()
+        refreshFieldTraitsIfNeeded()
         inputModeButton.isHidden = !needsInputModeSwitchKey
         clipboardStore.reload()
         clipboardStatusMessage = nil
@@ -1080,10 +1081,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         dismissAlternatives()
 
         for touch in touches {
-            // True two-thumb rollover: commit any pending key (or already-triggered flick) BEFORE
-            // resolving the new one so typing order across letters, numbers, symbols, comma, period
-            // and space is always preserved!
-            for existing in activeSessions.values where !existing.committed {
+            // True two-thumb rollover: commit any pending key (or already-triggered flick) in strict
+            // chronological touch-down order BEFORE resolving the new key so rapid typing across
+            // letters, numbers, symbols, comma, period and space never reorders!
+            let orderedSessions = activeSessions.values
+                .filter { !$0.committed }
+                .sorted { $0.startTime < $1.startTime }
+            for existing in orderedSessions {
                 if existing.mode == .flick && existing.flickTriggered,
                    let flickGlyph = visibleFlickLabel(for: existing.initialKey.spec) {
                     lastRollover = Date()
@@ -1139,11 +1143,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 break
 
             case .modeSwitch:
-                showCallout(for: key, showFlickHint: nil)
+                // No callout popup on modifier keys (matches native iOS 27); long-press opens Quick Settings.
                 scheduleModeSwitchSettingsPress(for: session)
 
             case .shift, .returnKey, .dismiss:
-                showCallout(for: key, showFlickHint: nil)
+                // Native iOS 27 shows press-down scale only on modifier/action keys.
+                break
             }
         }
     }
@@ -1198,14 +1203,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 continue
             }
 
-            // Record points continuously while moving on letters so a promoted swipe keeps its full curve.
+            // Record full coalesced 240 Hz ProMotion samples while moving on letters so SHARK2
+            // receives silky, corner-accurate swipe curves even during rapid drags.
             if currentPage == .letters, case .character = session.initialKey.spec.kind {
-                if let lastSaved = session.points.last {
-                    if hypot(point.x - lastSaved.x, point.y - lastSaved.y) >= 2.0 {
-                        session.points.append(point)
+                let samples = event?.coalescedTouches(for: touch) ?? [touch]
+                for sample in samples {
+                    let sPt = sample.location(in: keysSurface)
+                    if let lastSaved = session.points.last {
+                        if hypot(sPt.x - lastSaved.x, sPt.y - lastSaved.y) >= 1.5 {
+                            session.points.append(sPt)
+                        }
+                    } else {
+                        session.points.append(sPt)
                     }
-                } else {
-                    session.points.append(point)
                 }
             }
 

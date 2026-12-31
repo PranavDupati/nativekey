@@ -52,6 +52,8 @@ SOFTWARE.
 
 ## Touch Typing, Rollover & Dynamic Key-Target Resizing
 - **AOSP LatinIME** (`PointerTracker` / `KeyDetector`, Apache License 2.0) — referenced for multi-touch rollover sequencing, key-proximity tolerance, and hysteresis design (`KeyboardViewController.swift`, `KeyTargetResolver.swift`).
+- **FUTO Keyboard** ([`futo-org/android-keyboard`](https://github.com/futo-org/android-keyboard)) & **HeliBoard** ([`HeliBorg/HeliBoard`](https://github.com/HeliBorg/HeliBoard)) — referenced for pointer-tracking latency discipline, offline typing ergonomics, and probabilistic touch-target design.
+- **KeyboardKit** ([`KeyboardKit/KeyboardKit`](https://github.com/KeyboardKit/KeyboardKit)) & **Unexpected Keyboard** ([`Julow/Unexpected-Keyboard`](https://github.com/Julow/Unexpected-Keyboard), GPL-3.0) — referenced conceptually for iOS `UIInputViewController` gesture/flick trade-offs and touch-cancel recovery patterns.
 - **Usability Guided Key-Target Resizing for Soft Keyboards** (Asela Gunawardana, Tim Paek & Christopher Meek, ACM CHI 2010 / Microsoft Research) — Bayesian combination of bivariate Gaussian touch likelihood and next-letter dictionary probabilities (`KeyTargetResolver.swift`, `AutocorrectEngine.nextLetterPriors`).
 
 ## Design Inspiration

@@ -95,6 +95,14 @@ struct NativeKeyRegressionChecks {
             precondition(engine.correction(for: typo) == fix, "\(typo) gave \(engine.correction(for: typo) ?? "nothing")")
         }
         precondition(engine.correction(for: "wantto", intensity: .aggressive) == "want to")
+        precondition(engine.correction(for: "ketoars") == "keyboard")
+        precondition(engine.correction(for: "probly") == "probably")
+        precondition(engine.correction(for: "definitly") == "definitely")
+        precondition(engine.correction(for: "diffrently") == "differently")
+        // Short slang and abbreviations must stay untouched.
+        for abbr in ["idk", "btw", "tbh", "fyi", "imo", "rn", "omg", "brb", "plz", "ngl", "smh", "irl"] {
+            precondition(engine.correction(for: abbr) == nil, "unexpected edit for \(abbr)")
+        }
         for typo in ["tay", "cick", "anel", "fape", "nicset"] {
             for intensity in AutocorrectIntensity.allCases {
                 let fix = engine.correction(for: typo, intensity: intensity) ?? ""
@@ -146,6 +154,13 @@ struct NativeKeyRegressionChecks {
         precondition(suggestions.suggestions(for: "HEL").allSatisfy { $0 == $0.uppercased() })
         precondition(suggestions.suggestions(for: "a green ") == ["I", "the", "I'm"])
         precondition(suggestions.suggestions(for: "Done. ") == ["I", "The", "I'm"])
+        precondition(suggestions.suggestions(for: "on my ") == ["way", "phone", "mind"])
+        precondition(suggestions.suggestions(for: "thank you ") == ["so", "for", "very"])
+        precondition(suggestions.suggestions(for: "see you ") == ["soon", "later", "tomorrow"])
+        precondition(suggestions.suggestions(for: "let me ") == ["know", "see", "check"])
+        precondition(suggestions.suggestions(for: "dont").first == "don't")
+        precondition(suggestions.suggestions(for: "cant").first == "can't")
+        precondition(suggestions.suggestions(for: "im").first == "I'm")
         precondition(SuggestionEngine.extractCurrentWord(from: "say ‘hel") == "hel")
 
         let bursts = TextHistoryTracker()
@@ -180,7 +195,8 @@ struct NativeKeyRegressionChecks {
                 phone[letter] = CGPoint(x: firstX + Double(i) * pitch, y: y)
             }
         }
-        for word in ["sorry", "really", "tired", "getting", "shot", "tie", "mills"] {
+        for word in ["sorry", "really", "tired", "getting", "shot", "tie", "mills",
+                     "keyboard", "typing", "tomorrow", "friday", "friend", "message", "please", "because"] {
             let ranked = decoder.decode(path: word.map { phone[$0]! }, keyCenters: phone, keyWidth: 33.3)
             precondition(ranked.first == word, "\(word) ranked \(ranked)")
         }
