@@ -60,11 +60,18 @@ public struct KeySpec: Identifiable, Equatable, Sendable {
 }
 
 public enum KeyboardLayoutData {
+    /// The currency key follows the region. The others stay on the symbols page and in its popup.
+    static let currency: String = {
+        let symbol = Locale.current.currencySymbol ?? "$"
+        return ["$", "€", "£", "¥", "₹"].contains(symbol) ? symbol : "$"
+    }()
+    private static let otherCurrencies = Array(["$", "€", "£", "¥", "₹"].filter { $0 != currency }.prefix(3))
+
     /// Exact secondary flick mappings matching the user's iPadOS 27 screenshots.
     public static let iPadFlickMap: [String: String] = [
         "q": "1", "w": "2", "e": "3", "r": "4", "t": "5",
         "y": "6", "u": "7", "i": "8", "o": "9", "p": "0",
-        "a": "@", "s": "#", "d": "₹", "f": "&", "g": "*",
+        "a": "@", "s": "#", "d": currency, "f": "&", "g": "*",
         "h": "(", "j": ")", "k": "'", "l": "\"",
         "z": "%", "x": "-", "c": "+", "v": "=", "b": "/",
         "n": ";", "m": ":", ",": "!", ".": "?"
@@ -86,6 +93,9 @@ public enum KeyboardLayoutData {
         ".": ["…", "?", "!", ".com", ".org", ".io"],
         "-": ["–", "—", "•"],
         "$": ["€", "£", "¥", "₹", "¢"],
+        "€": ["$", "£", "¥", "₹", "¢"],
+        "£": ["$", "€", "¥", "₹", "¢"],
+        "¥": ["$", "€", "£", "₹", "¢"],
         "₹": ["$", "€", "£", "¥", "¢"],
         "&": ["§"],
         "\"": ["“", "”", "«", "»"],
@@ -128,7 +138,7 @@ public enum KeyboardLayoutData {
 
         case .numbers:
             let r1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
-            let r2 = ["-", "/", ":", ";", "(", ")", "₹", "&", "@", "\""].map { charKey($0, upper: false, includeFlick: false) }
+            let r2 = ["-", "/", ":", ";", "(", ")", currency, "&", "@", "\""].map { charKey($0, upper: false, includeFlick: false) }
             var r3: [KeySpec] = [
                 KeySpec(id: "toSymbols", kind: .modeSwitch(target: .symbols, label: "#+="), label: "#+=", widthWeight: 1.38, isSecondary: true)
             ]
@@ -138,7 +148,7 @@ public enum KeyboardLayoutData {
             let r4 = bottomRow(
                 leftMode: .modeSwitch(target: .letters, label: "ABC"),
                 leftLabel: "ABC",
-                showCommaAndPeriod: showCommaAndPeriod,
+                showCommaAndPeriod: false,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
@@ -146,7 +156,7 @@ public enum KeyboardLayoutData {
 
         case .symbols:
             let r1 = ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="].map { charKey($0, upper: false, includeFlick: false) }
-            let r2 = ["_", "\\", "|", "~", "<", ">", "€", "£", "¥", "•"].map { charKey($0, upper: false, includeFlick: false) }
+            let r2 = (["_", "\\", "|", "~", "<", ">"] + otherCurrencies + ["•"]).map { charKey($0, upper: false, includeFlick: false) }
             var r3: [KeySpec] = [
                 KeySpec(id: "toNumbers", kind: .modeSwitch(target: .numbers, label: "123"), label: "123", widthWeight: 1.38, isSecondary: true)
             ]
@@ -156,7 +166,7 @@ public enum KeyboardLayoutData {
             let r4 = bottomRow(
                 leftMode: .modeSwitch(target: .letters, label: "ABC"),
                 leftLabel: "ABC",
-                showCommaAndPeriod: showCommaAndPeriod,
+                showCommaAndPeriod: false,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
@@ -221,7 +231,7 @@ public enum KeyboardLayoutData {
             var r1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
             r1.append(KeySpec(id: "backspace", kind: .backspace, label: "", systemImage: "delete.left", widthWeight: 1.18, isSecondary: true))
 
-            var r2 = ["@", "#", "₹", "&", "*", "(", ")", "'", "\""].map { charKey($0, upper: false, includeFlick: false) }
+            var r2 = ["@", "#", currency, "&", "*", "(", ")", "'", "\""].map { charKey($0, upper: false, includeFlick: false) }
             r2.append(KeySpec(id: "return", kind: .returnKey, label: returnSystemImage == nil ? returnLabel : "", systemImage: returnSystemImage, widthWeight: 1.68, isAccent: true))
 
             var r3: [KeySpec] = [
@@ -242,7 +252,7 @@ public enum KeyboardLayoutData {
             var r1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
             r1.append(KeySpec(id: "backspace", kind: .backspace, label: "", systemImage: "delete.left", widthWeight: 1.18, isSecondary: true))
 
-            var r2 = ["€", "£", "¥", "_", "^", "[", "]", "{", "}"].map { charKey($0, upper: false, includeFlick: false) }
+            var r2 = (otherCurrencies + ["_", "^", "[", "]", "{", "}"]).map { charKey($0, upper: false, includeFlick: false) }
             r2.append(KeySpec(id: "return", kind: .returnKey, label: returnSystemImage == nil ? returnLabel : "", systemImage: returnSystemImage, widthWeight: 1.68, isAccent: true))
 
             var r3: [KeySpec] = [
@@ -271,7 +281,7 @@ public enum KeyboardLayoutData {
 
     static func charKey(_ base: String, upper: Bool, includeFlick: Bool) -> KeySpec {
         let display = upper ? base.uppercased() : base
-        let alts = longPressAlternatives[base.lowercased()]?.map { upper ? $0.uppercased() : $0 } ?? []
+        let alts = longPressAlternatives[base.lowercased()]?.map { !upper ? $0 : $0 == "ß" ? "ẞ" : $0.uppercased() } ?? []
         let flick = includeFlick ? iPadFlickMap[base.lowercased()] : nil
         return KeySpec(
             id: "char-\(base)",

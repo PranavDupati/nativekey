@@ -246,7 +246,7 @@ final class KeyboardTopBarView: UIView {
             for action in sig.leftActions + sig.rightActions where !combined.contains(action) {
                 combined.append(action)
             }
-            let actionsToShow = combined.isEmpty ? [.clipboard, .undo, .redo, .paste] : Array(combined.prefix(7))
+            let actionsToShow = combined.isEmpty ? [.clipboard, .undo, .redo, .paste] : Array(combined.prefix(sig.isFloating ? 5 : 7))
             let row = UIStackView()
             row.axis = .horizontal
             row.alignment = .center
@@ -341,6 +341,8 @@ final class KeyboardTopBarView: UIView {
             button.tag = index
             button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
             button.titleLabel?.lineBreakMode = .byTruncatingTail
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.titleLabel?.minimumScaleFactor = 0.7
             let fg = isDarkTheme ? UIColor.white.withAlphaComponent(0.76) : UIColor.black.withAlphaComponent(0.78)
             button.setTitleColor(fg, for: .normal)
             button.heightAnchor.constraint(equalToConstant: 34).isActive = true

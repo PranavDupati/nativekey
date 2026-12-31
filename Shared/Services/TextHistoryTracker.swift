@@ -13,6 +13,8 @@ public final class TextHistoryTracker {
     private var undoStack: [Operation] = []
     private var redoStack: [Operation] = []
     private let maxEntries = 80
+    /// True while the newest entry was built from single keystrokes, so typing never merges into a paste.
+    private var isTypingBurst = false
 
     public init() {}
 
@@ -24,7 +26,9 @@ public final class TextHistoryTracker {
         redoStack.removeAll()
 
         // Coalesce consecutive single-word characters into one burst for natural word-by-word undo.
-        if text.count == 1,
+        defer { isTypingBurst = text.count == 1 }
+        if isTypingBurst,
+           text.count == 1,
            text != " ",
            text != "\n",
            let last = undoStack.last,

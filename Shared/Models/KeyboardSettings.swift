@@ -32,7 +32,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var topBarMode: TopBarDisplayMode = .hybrid
     public var leftPinnedActions: [TopBarAction] = [.clipboard]
     public var rightPinnedActions: [TopBarAction] = [.undo, .settings]
-    public var appearance: KeyboardAppearancePreference = .dark
+    public var appearance: KeyboardAppearancePreference = .system
     public var showCommaAndPeriod: Bool = true
     public var iPadFloatingMode: Bool = false
     public var enableHaptics: Bool = true
@@ -65,30 +65,31 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    // Keep existing preferences when an upgrade introduces new settings.
+    // Keep existing preferences when an upgrade introduces new settings. Each value is decoded on its
+    // own, so one unknown value cannot reset all the others.
     public init(from decoder: Decoder) throws {
         self.init()
         let values = try decoder.container(keyedBy: CodingKeys.self)
-        showTopBar = try values.decodeIfPresent(Bool.self, forKey: .showTopBar) ?? showTopBar
-        topBarMode = try values.decodeIfPresent(TopBarDisplayMode.self, forKey: .topBarMode) ?? topBarMode
-        leftPinnedActions = try values.decodeIfPresent([TopBarAction].self, forKey: .leftPinnedActions) ?? leftPinnedActions
-        rightPinnedActions = try values.decodeIfPresent([TopBarAction].self, forKey: .rightPinnedActions) ?? rightPinnedActions
-        appearance = try values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance) ?? appearance
-        showCommaAndPeriod = try values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod) ?? showCommaAndPeriod
-        iPadFloatingMode = try values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode) ?? iPadFloatingMode
-        enableHaptics = try values.decodeIfPresent(Bool.self, forKey: .enableHaptics) ?? enableHaptics
-        enableKeyPopups = try values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups) ?? enableKeyPopups
-        enableKeyFlicks = try values.decodeIfPresent(Bool.self, forKey: .enableKeyFlicks) ?? enableKeyFlicks
-        showSymbolFlickHints = try values.decodeIfPresent(Bool.self, forKey: .showSymbolFlickHints) ?? showSymbolFlickHints
-        bubbleTopBarActions = try values.decodeIfPresent(Bool.self, forKey: .bubbleTopBarActions) ?? bubbleTopBarActions
-        autoCapitalize = try values.decodeIfPresent(Bool.self, forKey: .autoCapitalize) ?? autoCapitalize
-        enableAutocorrect = try values.decodeIfPresent(Bool.self, forKey: .enableAutocorrect) ?? enableAutocorrect
-        autocorrectIntensity = try values.decodeIfPresent(AutocorrectIntensity.self, forKey: .autocorrectIntensity) ?? (enableAutocorrect ? .balanced : .off)
-        doubleSpacePeriod = try values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod) ?? doubleSpacePeriod
-        autoCaptureClipboard = try values.decodeIfPresent(Bool.self, forKey: .autoCaptureClipboard) ?? autoCaptureClipboard
-        useNativeGlassEffect = try values.decodeIfPresent(Bool.self, forKey: .useNativeGlassEffect) ?? useNativeGlassEffect
-        let limit = try values.decodeIfPresent(Int.self, forKey: .maxClipboardItems) ?? maxClipboardItems
-        let radius = try values.decodeIfPresent(Double.self, forKey: .sheetCornerRadius) ?? sheetCornerRadius
+        showTopBar = (try? values.decodeIfPresent(Bool.self, forKey: .showTopBar)) ?? showTopBar
+        topBarMode = (try? values.decodeIfPresent(TopBarDisplayMode.self, forKey: .topBarMode)) ?? topBarMode
+        leftPinnedActions = (try? values.decodeIfPresent([TopBarAction].self, forKey: .leftPinnedActions)) ?? leftPinnedActions
+        rightPinnedActions = (try? values.decodeIfPresent([TopBarAction].self, forKey: .rightPinnedActions)) ?? rightPinnedActions
+        appearance = (try? values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance)) ?? appearance
+        showCommaAndPeriod = (try? values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod)) ?? showCommaAndPeriod
+        iPadFloatingMode = (try? values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode)) ?? iPadFloatingMode
+        enableHaptics = (try? values.decodeIfPresent(Bool.self, forKey: .enableHaptics)) ?? enableHaptics
+        enableKeyPopups = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups)) ?? enableKeyPopups
+        enableKeyFlicks = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyFlicks)) ?? enableKeyFlicks
+        showSymbolFlickHints = (try? values.decodeIfPresent(Bool.self, forKey: .showSymbolFlickHints)) ?? showSymbolFlickHints
+        bubbleTopBarActions = (try? values.decodeIfPresent(Bool.self, forKey: .bubbleTopBarActions)) ?? bubbleTopBarActions
+        autoCapitalize = (try? values.decodeIfPresent(Bool.self, forKey: .autoCapitalize)) ?? autoCapitalize
+        enableAutocorrect = (try? values.decodeIfPresent(Bool.self, forKey: .enableAutocorrect)) ?? enableAutocorrect
+        autocorrectIntensity = (try? values.decodeIfPresent(AutocorrectIntensity.self, forKey: .autocorrectIntensity)) ?? (enableAutocorrect ? .balanced : .off)
+        doubleSpacePeriod = (try? values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod)) ?? doubleSpacePeriod
+        autoCaptureClipboard = (try? values.decodeIfPresent(Bool.self, forKey: .autoCaptureClipboard)) ?? autoCaptureClipboard
+        useNativeGlassEffect = (try? values.decodeIfPresent(Bool.self, forKey: .useNativeGlassEffect)) ?? useNativeGlassEffect
+        let limit = (try? values.decodeIfPresent(Int.self, forKey: .maxClipboardItems)) ?? maxClipboardItems
+        let radius = (try? values.decodeIfPresent(Double.self, forKey: .sheetCornerRadius)) ?? sheetCornerRadius
         maxClipboardItems = min(max(limit, 5), 200)
         sheetCornerRadius = min(max(radius, 12), 48)
     }

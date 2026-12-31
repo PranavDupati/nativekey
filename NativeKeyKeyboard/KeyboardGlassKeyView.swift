@@ -54,13 +54,17 @@ final class KeyboardGlassKeyView: UIView {
         iconView.contentMode = .scaleAspectFit
         addSubview(iconView)
 
+        // Without this VoiceOver cannot see the keys at all: it only finds the bare touch surface.
+        isAccessibilityElement = true
         accessibilityTraits = .keyboardKey
         accessibilityLabel = accessibleName(for: spec)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        backgroundContainer.frame = bounds
+        // Not `frame`: a pressed key is scaled down, and setting its frame would leave it oversized.
+        backgroundContainer.bounds = CGRect(origin: .zero, size: bounds.size)
+        backgroundContainer.center = CGPoint(x: bounds.midX, y: bounds.midY)
         let radius: CGFloat = bounds.height > 48 ? 10.0 : 8.5
         backgroundContainer.layer.cornerRadius = radius
         if !isDarkTheme && bounds.width > 0 && bounds.height > 0 {
