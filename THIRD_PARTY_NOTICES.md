@@ -56,3 +56,4 @@ SOFTWARE.
 
 ## Design Inspiration
 - **[Function Keyboard](https://apps.apple.com/us/app/function-keyboard/id6830250521)** by **Jake Mor** — visual inspiration for the optional **Bubbled Side Buttons** top-bar style (`bubbleTopBarActions`). All code and graphics in `nativekey` are independently written.
+- **Two-way backspace scrubbing concept** by **[@peterdev934](https://x.com/peterdev934/status/2137511379162599801)** (*"backspace should work both ways"*) — interaction inspiration for `nativekey`'s Liquid Glass non-destructive drag-left/drag-right deletion scrubber (`BackspaceScrubBarView.swift`). All UI and implementation are independently written.

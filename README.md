@@ -35,6 +35,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md), [PRIVACY.md](PRIVACY.md), [THIRD_PARTY_N
 - **Swipe / glide typing architecture**: **SHARK2** (Kristensson & Zhai, ACM UIST 2004), informed by [FlorisBoard](https://github.com/florisboard/florisboard) (Apache-2.0) and [Decode_Gesture_SHARK2_algo](https://github.com/Trisha11r/Decode_Gesture_SHARK2_algo), implemented natively in offline Swift (`SIMD2<Float>` + SymSpell 10k frequency priors).
 - **Touch-typing & dynamic hitboxes**: Informed by **AOSP LatinIME** (`PointerTracker` / `KeyDetector`, Apache-2.0) and **Gunawardana, Paek & Meek** (ACM CHI 2010 Bayesian key-target resizing), running locally with zero network calls.
 - **Bubbled top-bar buttons (design inspiration)**: [Function Keyboard](https://apps.apple.com/us/app/function-keyboard/id6830250521) by **Jake Mor**.
+- **Two-way backspace scrubber (concept inspiration)**: [@peterdev934](https://x.com/peterdev934/status/2137511379162599801) (*"backspace should work both ways"*), reimagined in `nativekey`'s Liquid Glass style with live strikethrough preview and single-step undo.
 
 ## License
 MIT License — see [LICENSE](LICENSE).

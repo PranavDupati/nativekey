@@ -59,6 +59,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case cursorScrub
         case longPressPopup
         case backspaceRepeat
+        case backspaceScrub
+    }
+
+    private struct BackspaceScrubState {
+        let documentID: UUID?
+        let beforeText: String
+        let stops: [Int]
+        var selectedStopIndex: Int = 0
+        var selectedDeleteCount: Int {
+            guard selectedStopIndex >= 0 && selectedStopIndex < stops.count else { return 0 }
+            return stops[selectedStopIndex]
+        }
     }
 
     private final class TouchSession {
@@ -70,6 +82,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         var points: [CGPoint]
         var mode: TouchMode = .pending
         var flickTriggered = false
+        var backspaceRepeatFired = false
         var lastScrubX: CGFloat
         var committed = false
 
@@ -125,6 +138,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let clipboardDrawer = ClipboardDrawerView()
     private let emojiDrawer = EmojiDrawerView()
     private let settingsDrawer = SettingsDrawerView()
+    private let backspaceScrubBar = BackspaceScrubBarView()
+    private let deletePreviewView = UIView()
+    private let deletePreviewLabel = UILabel()
+    private var backspaceScrubState: BackspaceScrubState?
     private let swipeTrailLayer = CAShapeLayer()
 
     private var heightConstraint: NSLayoutConstraint?
@@ -230,6 +247,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         stopBackspaceRepeat()
         hideCallout()
         dismissAlternatives()
+        if backspaceScrubState != nil { finishBackspaceScrub(commit: false) }
         activeSessions.removeAll()
         swipeTrailLayer.path = nil
         swipeTrailLayer.opacity = 0
@@ -383,7 +401,33 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         swipeTrailLayer.zPosition = 100
         keysSurface.layer.addSublayer(swipeTrailLayer)
 
+        keysSurface.addSubview(backspaceScrubBar)
+
+        deletePreviewView.translatesAutoresizingMaskIntoConstraints = false
+        deletePreviewView.isUserInteractionEnabled = false
+        deletePreviewView.layer.cornerCurve = .continuous
+        deletePreviewView.layer.cornerRadius = 15
+        deletePreviewView.layer.borderWidth = 0.7
+        deletePreviewView.alpha = 0
+        deletePreviewView.isHidden = true
+        sheetContainer.addSubview(deletePreviewView)
+
+        deletePreviewLabel.translatesAutoresizingMaskIntoConstraints = false
+        deletePreviewLabel.font = .systemFont(ofSize: 15, weight: .regular)
+        deletePreviewLabel.textAlignment = .center
+        deletePreviewLabel.lineBreakMode = .byTruncatingHead
+        deletePreviewView.addSubview(deletePreviewLabel)
+
         NSLayoutConstraint.activate([
+            deletePreviewView.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor, constant: 12),
+            deletePreviewView.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor, constant: -12),
+            deletePreviewView.centerYAnchor.constraint(equalTo: topBarContainer.centerYAnchor),
+            deletePreviewView.heightAnchor.constraint(equalToConstant: 32),
+
+            deletePreviewLabel.leadingAnchor.constraint(equalTo: deletePreviewView.leadingAnchor, constant: 12),
+            deletePreviewLabel.trailingAnchor.constraint(equalTo: deletePreviewView.trailingAnchor, constant: -12),
+            deletePreviewLabel.centerYAnchor.constraint(equalTo: deletePreviewView.centerYAnchor),
+
             keysSurface.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor, constant: 2),
             keysSurface.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             keysSurface.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
@@ -558,6 +602,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             : UIColor.systemBlue.withAlphaComponent(0.65).cgColor
 
         emojiDrawer.applyTheme(isDark: dark)
+        backspaceScrubBar.applyTheme(isDark: dark)
+        deletePreviewView.backgroundColor = dark
+            ? UIColor(white: 0.14, alpha: 0.94)
+            : UIColor.white.withAlphaComponent(0.95)
+        deletePreviewView.layer.borderColor = dark
+            ? UIColor.white.withAlphaComponent(0.22).cgColor
+            : UIColor.black.withAlphaComponent(0.10).cgColor
         if drawerMode == .clipboard {
             clipboardDrawer.update(
                 items: clipboardStore.items,
@@ -866,7 +917,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             switch key.spec.kind {
             case .backspace:
                 session.mode = .backspaceRepeat
-                performBackspace()
+                session.backspaceRepeatFired = false
                 startBackspaceRepeat(for: session.id)
 
             case .character, .comma, .period:
@@ -909,6 +960,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     }
                 }
                 continue
+            }
+
+            // Two-way non-destructive Backspace Delete Scrubber (inspired by @peterdev934).
+            if session.initialKey.spec.kind == .backspace {
+                if session.mode == .backspaceScrub {
+                    updateBackspaceScrub(for: session, currentPoint: point)
+                    continue
+                }
+                if session.mode == .backspaceRepeat && dx < -14 {
+                    if startBackspaceScrub(for: session, currentPoint: point) {
+                        continue
+                    }
+                }
             }
 
             // Skip movement logic while repeating backspace or picking long-press popup.
@@ -1027,7 +1091,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
             switch session.mode {
             case .backspaceRepeat:
+                let repeatFired = session.backspaceRepeatFired
                 if backspaceOwner == id { stopBackspaceRepeat() }
+                if !repeatFired {
+                    performBackspace()
+                    didMutate = true
+                }
+
+            case .backspaceScrub:
+                finishBackspaceScrub(commit: true)
+                didMutate = true
 
             case .cursorScrub, .longPressPopup:
                 break
@@ -1069,6 +1142,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if longPressOwner == id { cancelLongPress() }
             if backspaceOwner == id { stopBackspaceRepeat() }
             if let session = activeSessions.removeValue(forKey: id) {
+                if session.mode == .backspaceScrub {
+                    finishBackspaceScrub(commit: false)
+                }
                 session.currentKey.setPressed(false)
                 session.initialKey.setPressed(false)
                 session.initialKey.setFlickProgress(0)
@@ -1387,12 +1463,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         backspaceTask = Task { @MainActor [weak self] in
             var ticks = 0
             while !Task.isCancelled {
-                // Match the original 360 ms delay plus one 80 ms repeat interval.
-                try? await Task.sleep(for: .milliseconds(ticks == 0 ? 440 : 80))
+                // Allow a short drag-left window to enter two-way scrub before repeat starts.
+                try? await Task.sleep(for: .milliseconds(ticks == 0 ? 360 : 80))
                 guard !Task.isCancelled, let self, self.backspaceOwner == id,
-                      self.activeSessions[id]?.mode == .backspaceRepeat,
+                      let live = self.activeSessions[id], live.mode == .backspaceRepeat,
                       self.textDocumentProxy.documentIdentifier == document else { return }
                 ticks += 1
+                live.backspaceRepeatFired = true
                 self.performBackspace()
                 if ticks > 16 { self.performBackspace() }
             }
@@ -1403,6 +1480,156 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         backspaceTask?.cancel()
         backspaceTask = nil
         backspaceOwner = nil
+    }
+
+    // MARK: - Two-Way Backspace Delete Scrubber (inspired by @peterdev934)
+    private func startBackspaceScrub(for session: TouchSession, currentPoint: CGPoint) -> Bool {
+        guard currentPage == .letters || currentPage == .numbers || currentPage == .symbols else { return false }
+        let snap = readEditSnapshot(updateShadow: false)
+        let before = (snap.before?.isEmpty == false)
+            ? (snap.before ?? "")
+            : ((shadowDocumentID == textDocumentProxy.documentIdentifier) ? shadowBefore : "")
+        guard !before.isEmpty else { return false }
+
+        let stops = BackspaceScrubBarView.buildStops(for: before)
+        guard stops.count > 1 else { return false }
+
+        stopBackspaceRepeat()
+        hideCallout()
+        session.mode = .backspaceScrub
+        session.initialKey.setPressed(false)
+        backspaceScrubState = BackspaceScrubState(
+            documentID: textDocumentProxy.documentIdentifier,
+            beforeText: before,
+            stops: stops,
+            selectedStopIndex: 0
+        )
+
+        let scrubRowIdx = min(2, max(0, rowContainers.count - 1))
+        let scrubRow = rowContainers[scrubRowIdx]
+        backspaceScrubBar.frame = scrubRow.frame
+        backspaceScrubBar.applyTheme(isDark: isDarkTheme)
+        backspaceScrubBar.isHidden = false
+        keysSurface.bringSubviewToFront(backspaceScrubBar)
+
+        deletePreviewView.backgroundColor = isDarkTheme
+            ? UIColor(white: 0.14, alpha: 0.94)
+            : UIColor.white.withAlphaComponent(0.95)
+        deletePreviewView.layer.borderColor = isDarkTheme
+            ? UIColor.white.withAlphaComponent(0.22).cgColor
+            : UIColor.black.withAlphaComponent(0.10).cgColor
+        deletePreviewView.isHidden = false
+        sheetContainer.bringSubviewToFront(deletePreviewView)
+
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            scrubRow.alpha = 0
+            self.backspaceScrubBar.alpha = 1
+            self.deletePreviewView.alpha = 1
+            self.topBarContainer.alpha = 0
+        }
+
+        updateBackspaceScrub(for: session, currentPoint: currentPoint)
+        return true
+    }
+
+    private func updateBackspaceScrub(for session: TouchSession, currentPoint: CGPoint) {
+        guard var state = backspaceScrubState else { return }
+        let dx = currentPoint.x - session.startPoint.x
+        let scrubTravel = max(120, keysSurface.bounds.width * 0.72)
+        let rawProgress = max(0, min(1, (-dx - 14) / scrubTravel))
+        let maxIndex = max(0, state.stops.count - 1)
+        let newIndex = max(0, min(maxIndex, Int(round(rawProgress * CGFloat(maxIndex)))))
+
+        if newIndex != state.selectedStopIndex {
+            state.selectedStopIndex = newIndex
+            backspaceScrubState = state
+            if settings.enableHaptics {
+                impactGenerator.impactOccurred(intensity: 0.36)
+            }
+        }
+
+        let deleteCount = state.selectedDeleteCount
+        backspaceScrubBar.update(progress: rawProgress, stopCount: maxIndex, hasDeletion: deleteCount > 0)
+        renderDeletePreview(beforeText: state.beforeText, deleteCount: deleteCount)
+    }
+
+    private func renderDeletePreview(beforeText: String, deleteCount: Int) {
+        let dark = isDarkTheme
+        let keepColor = dark ? UIColor.white.withAlphaComponent(0.86) : UIColor.black.withAlphaComponent(0.82)
+        let strikeTextColor = dark ? UIColor.white.withAlphaComponent(0.45) : UIColor.black.withAlphaComponent(0.38)
+        let hintColor = dark ? UIColor.white.withAlphaComponent(0.55) : UIColor.black.withAlphaComponent(0.50)
+
+        guard deleteCount > 0 else {
+            deletePreviewLabel.attributedText = NSAttributedString(
+                string: "Release to keep",
+                attributes: [.foregroundColor: hintColor, .font: UIFont.systemFont(ofSize: 13.5, weight: .medium)]
+            )
+            return
+        }
+
+        let chars = Array(beforeText)
+        let safeDelete = min(deleteCount, chars.count)
+        let splitIdx = chars.count - safeDelete
+        let maxPreviewChars = 34
+        let contextStart = max(0, splitIdx - max(6, maxPreviewChars - safeDelete))
+        let prefixTruncated = contextStart > 0
+        let keptSlice = (prefixTruncated ? "…" : "") + String(chars[contextStart..<splitIdx])
+        let deletedSlice = String(chars[splitIdx...])
+
+        let attr = NSMutableAttributedString(
+            string: keptSlice,
+            attributes: [.foregroundColor: keepColor, .font: UIFont.systemFont(ofSize: 14.5, weight: .regular)]
+        )
+        attr.append(NSAttributedString(
+            string: deletedSlice,
+            attributes: [
+                .foregroundColor: strikeTextColor,
+                .font: UIFont.systemFont(ofSize: 14.5, weight: .medium),
+                .strikethroughStyle: NSUnderlineStyle.single.rawValue,
+                .strikethroughColor: UIColor.systemRed
+            ]
+        ))
+        deletePreviewLabel.attributedText = attr
+    }
+
+    private func finishBackspaceScrub(commit: Bool) {
+        let state = backspaceScrubState
+        backspaceScrubState = nil
+
+        let scrubRowIdx = min(2, max(0, rowContainers.count - 1))
+        let scrubRow = rowContainers.isEmpty ? nil : rowContainers[scrubRowIdx]
+
+        UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            scrubRow?.alpha = 1
+            self.backspaceScrubBar.alpha = 0
+            self.deletePreviewView.alpha = 0
+            self.topBarContainer.alpha = 1
+        } completion: { _ in
+            guard self.backspaceScrubState == nil else { return }
+            self.backspaceScrubBar.isHidden = true
+            self.deletePreviewView.isHidden = true
+        }
+
+        guard commit, let state, state.selectedDeleteCount > 0,
+              textDocumentProxy.documentIdentifier == state.documentID else { return }
+
+        let chars = Array(state.beforeText)
+        let count = min(state.selectedDeleteCount, chars.count)
+        guard count > 0 else { return }
+        let deletedText = String(chars[(chars.count - count)...])
+
+        for _ in 0..<count {
+            textDocumentProxy.deleteBackward()
+        }
+        historyTracker.recordDelete(deletedText)
+        if shadowDocumentID == state.documentID && shadowBefore.hasSuffix(deletedText) {
+            shadowBefore.removeLast(deletedText.count)
+        }
+        pendingAutocorrect = nil
+        lastAutocorrect = nil
+        updateAutoCapitalization()
+        refreshSuggestions()
+        refreshTopBar()
     }
 
     private func updateAutoCapitalization() {
