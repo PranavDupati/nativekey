@@ -231,7 +231,7 @@ final class DrawerGlassCapsule: UIView {
             glassView.layer.cornerRadius = cornerRadius
         }
         glassView.clipsToBounds = true
-        glassView.layer.borderWidth = 0.6
+        glassView.layer.borderWidth = 0
         addSubview(glassView)
 
         NSLayoutConstraint.activate([
@@ -262,20 +262,24 @@ final class DrawerGlassCapsule: UIView {
     func applyTheme(isDark: Bool) {
         if UIAccessibility.isReduceTransparencyEnabled {
             glassView.effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+            glassView.layer.borderWidth = 0.5
+            glassView.layer.borderColor = (isDark ? UIColor.white : UIColor.black).withAlphaComponent(0.12).cgColor
         } else if #available(iOS 26.0, *) {
             let glass = UIGlassEffect(style: .regular)
             glass.isInteractive = true
             glass.tintColor = isDark
-                ? UIColor(white: 0.16, alpha: 0.24)
-                : UIColor(white: 0.98, alpha: 0.30)
+                ? UIColor(white: 0.16, alpha: 0.22)
+                : UIColor(white: 0.98, alpha: 0.28)
             glassView.effect = glass
+            // Let UIGlassEffect's native specular edge stand alone without a harsh double border.
+            glassView.layer.borderWidth = 0
+            glassView.layer.borderColor = nil
         } else {
             glassView.effect = UIBlurEffect(style: isDark ? .systemThinMaterialDark : .systemThinMaterialLight)
+            glassView.layer.borderWidth = 0.5
+            glassView.layer.borderColor = UIColor.white.withAlphaComponent(isDark ? 0.10 : 0.45).cgColor
         }
-        glassView.layer.borderColor = isDark
-            ? UIColor.white.withAlphaComponent(0.28).cgColor
-            : UIColor.white.withAlphaComponent(0.80).cgColor
-        layer.shadowOpacity = isDark ? 0.30 : 0.14
+        layer.shadowOpacity = isDark ? 0.16 : 0.08
     }
 }
 
