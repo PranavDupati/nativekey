@@ -255,7 +255,7 @@ public final class SuggestionEngine {
 
         for entry in bucket where entry.lower.hasPrefix(lower) {
             let formatted = cased(entry.raw, preservesCase: entry.preservesCase)
-            if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
+            if !results.contains(where: { Self.equalsIgnoreCase($0, formatted) }) {
                 results.append(formatted)
                 if results.count >= maxCount { break }
             }
@@ -265,7 +265,7 @@ public final class SuggestionEngine {
         if usesDictionary, results.count < maxCount {
             for word in AutocorrectEngine.shared.completions(of: lower, limit: maxCount * 2) where results.count < maxCount {
                 let formatted = cased(word, preservesCase: false)
-                if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
+                if !results.contains(where: { Self.equalsIgnoreCase($0, formatted) }) {
                     results.append(formatted)
                 }
             }
@@ -273,6 +273,29 @@ public final class SuggestionEngine {
         // An unknown word is offered as typed, so the tap keeps it and adds a space.
         if results.isEmpty { results.append(currentWord) }
         return results + Array(repeating: "", count: maxCount - results.count)
+    }
+
+    // Fast ASCII byte compare avoids ICU CFStringCompare overhead on every suggestion slot.
+    @inline(__always)
+    private static func equalsIgnoreCase(_ a: String, _ b: String) -> Bool {
+        let au = a.utf8
+        let bu = b.utf8
+        guard au.count == bu.count else { return false }
+        var ai = au.startIndex
+        var bi = bu.startIndex
+        while ai != au.endIndex {
+            let ab = au[ai]
+            let bb = bu[bi]
+            if ab >= 0x80 || bb >= 0x80 {
+                return a.caseInsensitiveCompare(b) == .orderedSame
+            }
+            let al = (ab >= 0x41 && ab <= 0x5A) ? (ab &+ 32) : ab
+            let bl = (bb >= 0x41 && bb <= 0x5A) ? (bb &+ 32) : bb
+            if al != bl { return false }
+            ai = au.index(after: ai)
+            bi = bu.index(after: bi)
+        }
+        return true
     }
 
     // Copy and undo need the exact original text, so normalize only for lookup.

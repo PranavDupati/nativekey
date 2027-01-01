@@ -28,6 +28,13 @@ public final class AutocorrectEngine: Sendable {
     private let exactTable: [UInt64]
     private let deleteTable: [UInt64]
     private let bigramPriors: [Float] // 26×26 letter-transition weights (L1D-resident, 2.7 KiB)
+    // Compact CSR frequency-ordered prefix indices (100% L1D/LL-friendly, zero linear 25k scans):
+    private let firstByteOffsets: [UInt32]    // 27 entries (a..z) indexing `firstByteWords`
+    private let firstByteWords: [UInt16]      // all valid words grouped by first byte in rank order
+    private let top6kFirstOffsets: [UInt32]   // 27 entries indexing `top6kFirstWords` (rank < 6,000)
+    private let top6kFirstWords: [UInt16]
+    private let top3500BigramOffsets: [UInt16] // 677 entries (26×26+1) indexing `top3500BigramWords`
+    private let top3500BigramWords: [UInt16]
     private let ignoredWordsInSession = OSAllocatedUnfairLock(initialState: Set<String>())
     private let learnedWords = OSAllocatedUnfairLock(initialState: SharedStore.shared.loadLearnedWords())
 
@@ -207,10 +214,85 @@ public final class AutocorrectEngine: Sendable {
             }
         }
         self.bigramPriors = bigrams
+
+        // 6. Build compact CSR frequency-ordered prefix indices so completions(), nextLetterPriors(),
+        //    and the top-6k fuzzy fallback scan only matching-letter words instead of the full arena.
+        let wordCount = offsetBuf.count
+        var fbCounts = [Int](repeating: 0, count: 26)
+        var t6Counts = [Int](repeating: 0, count: 26)
+        var bgCounts = [Int](repeating: 0, count: 26 * 26)
+        let t6Limit = min(wordCount, 6_000)
+        let t35Limit = min(wordCount, 3_500)
+
+        for i in 0..<wordCount where boostBuf[i] >= 0 {
+            let start = Int(offsetBuf[i])
+            let len = Int(lengthBuf[i])
+            guard len >= 1 else { continue }
+            let c0 = Int(arenaBuf[start]) - 97
+            guard c0 >= 0 && c0 < 26 else { continue }
+            fbCounts[c0] += 1
+            if i < t6Limit {
+                t6Counts[c0] += 1
+            }
+            if i < t35Limit && len >= 2 {
+                let c1 = Int(arenaBuf[start + 1]) - 97
+                if c1 >= 0 && c1 < 26 {
+                    bgCounts[c0 * 26 + c1] += 1
+                }
+            }
+        }
+
+        var fbOffsets = [UInt32](repeating: 0, count: 27)
+        var t6Offsets = [UInt32](repeating: 0, count: 27)
+        for c in 0..<26 {
+            fbOffsets[c + 1] = fbOffsets[c] + UInt32(fbCounts[c])
+            t6Offsets[c + 1] = t6Offsets[c] + UInt32(t6Counts[c])
+        }
+        var bgOffsets = [UInt16](repeating: 0, count: 26 * 26 + 1)
+        for b in 0..<(26 * 26) {
+            bgOffsets[b + 1] = bgOffsets[b] + UInt16(bgCounts[b])
+        }
+
+        var fbWords = [UInt16](repeating: 0, count: Int(fbOffsets[26]))
+        var t6Words = [UInt16](repeating: 0, count: Int(t6Offsets[26]))
+        var bgWords = [UInt16](repeating: 0, count: Int(bgOffsets[26 * 26]))
+        var fbCursor = fbOffsets
+        var t6Cursor = t6Offsets
+        var bgCursor = bgOffsets
+
+        for i in 0..<wordCount where boostBuf[i] >= 0 {
+            let start = Int(offsetBuf[i])
+            let len = Int(lengthBuf[i])
+            guard len >= 1 else { continue }
+            let c0 = Int(arenaBuf[start]) - 97
+            guard c0 >= 0 && c0 < 26 else { continue }
+            let idx16 = UInt16(i)
+            fbWords[Int(fbCursor[c0])] = idx16
+            fbCursor[c0] &+= 1
+            if i < t6Limit {
+                t6Words[Int(t6Cursor[c0])] = idx16
+                t6Cursor[c0] &+= 1
+            }
+            if i < t35Limit && len >= 2 {
+                let c1 = Int(arenaBuf[start + 1]) - 97
+                if c1 >= 0 && c1 < 26 {
+                    let b = c0 * 26 + c1
+                    bgWords[Int(bgCursor[b])] = idx16
+                    bgCursor[b] &+= 1
+                }
+            }
+        }
+
+        self.firstByteOffsets = fbOffsets
+        self.firstByteWords = fbWords
+        self.top6kFirstOffsets = t6Offsets
+        self.top6kFirstWords = t6Words
+        self.top3500BigramOffsets = bgOffsets
+        self.top3500BigramWords = bgWords
     }
 
     /// Returns 26 next-letter probabilities (a...z) for dynamic key-target resizing.
-    /// Uses fast top-frequency prefix scan for `prefix.count >= 2` blended with the L1-cached bigram matrix.
+    /// Uses L1D-resident 26×26 CSR prefix bucket for `prefix.count >= 2` blended with the bigram matrix.
     public func nextLetterPriors(after prefix: String) -> [Float]? {
         let pLen = prefix.utf8.count
         guard pLen > 0 else { return nil }
@@ -226,17 +308,24 @@ public final class AutocorrectEngine: Sendable {
         let rowBase = Int(lastByte - 97) * 26
         var out = Array(bigramPriors[rowBase..<(rowBase + 26)])
         if pLen >= 2 && pLen <= 12 {
-            let scanLimit = min(offsets.count, 3_500)
+            let c0 = Int(pBytes[0] - 97)
+            let c1 = Int(pBytes[1] - 97)
+            let bucket = c0 * 26 + c1
+            let lo = Int(top3500BigramOffsets[bucket])
+            let hi = Int(top3500BigramOffsets[bucket + 1])
+            guard lo < hi else { return out }
+
             var prefixHits = SIMD32<Float>()
             var totalHits: Float = 0
             arena.withUnsafeBufferPointer { arenaPtr in
                 guard let base = arenaPtr.baseAddress else { return }
-                for i in 0..<scanLimit {
+                for pos in lo..<hi {
+                    let i = Int(top3500BigramWords[pos])
                     let wLen = Int(lengths[i])
                     guard wLen > pLen else { continue }
                     let start = Int(offsets[i])
                     var matched = true
-                    for k in 0..<pLen where base[start + k] != pBytes[k] {
+                    for k in 2..<pLen where base[start + k] != pBytes[k] {
                         matched = false
                         break
                     }
@@ -379,157 +468,185 @@ public final class AutocorrectEngine: Sendable {
             }
             let inputPtr = UnsafeBufferPointer(start: inputBuf.baseAddress, count: len)
 
-            // 2. Already a valid English word in our 25k SymSpell frequency dictionary!
-            if findExactIndex(inputPtr) != nil {
-                return nil
-            }
-
-            // 3. SymSpell Symmetric Delete candidate lookup using zero-allocation binary search.
-            var bestIdx: Int = -1
-            var bestScore: Float = .greatestFiniteMagnitude
-            let maxAllowedCost: Float
-            let allowEdit2: Bool
-            switch intensity {
-            case .off:
-                return nil
-            case .light:
-                maxAllowedCost = len <= 4 ? 0.88 : 1.15
-                allowEdit2 = false
-            case .balanced:
-                maxAllowedCost = len <= 4 ? 1.04 : 1.65 // Just under swapping in a far key (1.05).
-                allowEdit2 = false
-            case .aggressive:
-                maxAllowedCost = len <= 4 ? 1.48 : 2.15
-                allowEdit2 = len >= 5 && len <= 15
-            }
-
-            var seenCandidates = [Int32]()
-            seenCandidates.reserveCapacity(allowEdit2 ? 96 : 32)
-
+            // 2. Pin arena & scratch buffers once for zero-allocation lookups + DP scoring.
             return arena.withUnsafeBufferPointer { (arenaPtr) -> String? in
                 guard let arenaBase = arenaPtr.baseAddress else { return nil }
 
-                @inline(__always)
-                func evaluateCandidate(_ idx: Int, maxRank: Int = Int.max) {
-                    guard idx < maxRank, freqBoosts[idx] >= 0 else { return }
-                    let candStart = Int(offsets[idx])
-                    let candLen = Int(lengths[idx])
-                    // Cheap length-diff filter before computing edit distance.
-                    let lenDiff = abs(len - candLen)
-                    if lenDiff > (allowEdit2 ? 2 : 1) && !(intensity == .balanced && lenDiff == 2) { return }
-                    let cost = Self.damerauLevenshteinBytes(
-                        a: inputPtr.baseAddress!, aLen: len,
-                        b: arenaBase + candStart, bLen: candLen
-                    )
-                    guard cost <= maxAllowedCost else { return }
-                    let score = cost - freqBoosts[idx] * 3
-                    if score < bestScore {
-                        bestScore = score
-                        bestIdx = idx
-                    }
+                if findExactIndex(hash: Self.fnv1a48(inputPtr), base: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) != nil {
+                    return nil
                 }
 
-                // Helper to probe deleteTable for a 48-bit hash (caps hits per bucket to keep latency bounded).
-                @inline(__always)
-                func probeDeletes(hash: UInt64, maxHits: Int = 10, maxRank: Int = Int.max) {
-                    let lowerBoundKey = hash << 16
-                    var i = Self.lowerBound(in: deleteTable, key: lowerBoundKey)
-                    let upperKey = lowerBoundKey | 0xFFFF
-                    var checked = 0
-                    while i < deleteTable.count && deleteTable[i] <= upperKey && checked < maxHits {
-                        let candIdx = Int32(deleteTable[i] & 0xFFFF)
-                        if !seenCandidates.contains(candIdx) {
-                            seenCandidates.append(candIdx)
-                            evaluateCandidate(Int(candIdx), maxRank: maxRank)
+                // 3. SymSpell Symmetric Delete candidate lookup using zero-allocation binary search.
+                var bestIdx: Int = -1
+                var bestScore: Float = .greatestFiniteMagnitude
+                let maxAllowedCost: Float
+                let allowEdit2: Bool
+                switch intensity {
+                case .off:
+                    return nil
+                case .light:
+                    maxAllowedCost = len <= 4 ? 0.88 : 1.15
+                    allowEdit2 = false
+                case .balanced:
+                    maxAllowedCost = len <= 4 ? 1.04 : 1.65 // Just under swapping in a far key (1.05).
+                    allowEdit2 = false
+                case .aggressive:
+                    maxAllowedCost = len <= 4 ? 1.48 : 2.15
+                    allowEdit2 = len >= 5 && len <= 15
+                }
+
+                let seenCap = allowEdit2 ? 128 : 64
+                return withUnsafeTemporaryAllocation(of: Int32.self, capacity: seenCap) { seenBuf in
+                    var seenCount = 0
+                    let seenBase = seenBuf.baseAddress!
+
+                    return withUnsafeTemporaryAllocation(of: Float.self, capacity: 28 * 3) { dlScratch in
+                        let dlBase = dlScratch.baseAddress!
+
+                        @inline(__always)
+                        func hasSeen(_ cand: Int32) -> Bool {
+                            for k in 0..<seenCount where seenBase[k] == cand { return true }
+                            return false
                         }
-                        checked += 1
-                        i += 1
-                    }
-                }
 
-                // (a) input == delete(dictWord) (missing character in input)
-                probeDeletes(hash: Self.fnv1a48(inputPtr), maxHits: intensity == .aggressive ? 16 : 10)
-
-                // (b) delete(input) == dictWord (extra character) & delete(input) == delete(dictWord) (sub/transpose)
-                var prevDelHash: UInt64 = .max
-                for skip in 0..<len {
-                    let delHash = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: skip)
-                    if delHash == prevDelHash { continue }
-                    prevDelHash = delHash
-
-                    if let exactIdx = findExactIndex(hash: delHash, base: inputPtr.baseAddress!, length: len, skip1: skip) {
-                        let candIdx = Int32(exactIdx)
-                        if !seenCandidates.contains(candIdx) {
-                            seenCandidates.append(candIdx)
-                            evaluateCandidate(exactIdx)
+                        @inline(__always)
+                        func markSeen(_ cand: Int32) {
+                            if seenCount < seenCap {
+                                seenBase[seenCount] = cand
+                                seenCount += 1
+                            }
                         }
-                    }
-                    probeDeletes(hash: delHash, maxHits: intensity == .aggressive ? 16 : 10)
-                }
 
-                // (c) SymSpell LookupCompound-style missing-space splitting for lowercase words only when
-                //     no single-word correction was found (keeps proper nouns and typos intact).
-                //     Runs before the distance-2 sweep, which would delete one of the two words.
-                if bestIdx < 0 && !hasUpper && len >= 4 && len <= 16 && intensity != .light {
-                    if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
-                        return split == rawWord || isProtected(rawWord) ? nil : split
-                    }
-                }
+                        @inline(__always)
+                        func evaluateCandidate(_ idx: Int, maxRank: Int = Int.max) {
+                            guard idx < maxRank, freqBoosts[idx] >= 0 else { return }
+                            let candStart = Int(offsets[idx])
+                            let candLen = Int(lengths[idx])
+                            // Cheap length-diff filter before computing edit distance.
+                            let lenDiff = abs(len - candLen)
+                            if lenDiff > (allowEdit2 ? 2 : 1) && !(intensity == .balanced && lenDiff == 2) { return }
+                            let cost = Self.damerauLevenshteinBytes(
+                                a: inputPtr.baseAddress!, aLen: len,
+                                b: arenaBase + candStart, bLen: candLen,
+                                maxCost: maxAllowedCost,
+                                scratch: dlBase
+                            )
+                            guard cost <= maxAllowedCost else { return }
+                            let score = cost - freqBoosts[idx] * 3
+                            if score < bestScore {
+                                bestScore = score
+                                bestIdx = idx
+                            }
+                        }
 
-                // (d) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
-                //     against our existing exact + delete-1 tables (restricted to top 10,000 common English words).
-                if allowEdit2 && (bestIdx < 0 || bestScore > 1.15) {
-                    for s1 in 0..<(len - 1) {
-                        for s2 in (s1 + 1)..<len {
-                            let h2 = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2)
-                            if let exact2 = findExactIndex(hash: h2, base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2) {
-                                let candIdx = Int32(exact2)
-                                if !seenCandidates.contains(candIdx) {
-                                    seenCandidates.append(candIdx)
-                                    evaluateCandidate(exact2, maxRank: 10_000)
+                        // Helper to probe deleteTable for a 48-bit hash (caps hits per bucket to keep latency bounded).
+                        @inline(__always)
+                        func probeDeletes(hash: UInt64, maxHits: Int = 10, maxRank: Int = Int.max) {
+                            let lowerBoundKey = hash << 16
+                            var i = Self.lowerBound(in: deleteTable, key: lowerBoundKey)
+                            let upperKey = lowerBoundKey | 0xFFFF
+                            var checked = 0
+                            while i < deleteTable.count && deleteTable[i] <= upperKey && checked < maxHits {
+                                let candIdx = Int32(deleteTable[i] & 0xFFFF)
+                                if !hasSeen(candIdx) {
+                                    markSeen(candIdx)
+                                    evaluateCandidate(Int(candIdx), maxRank: maxRank)
+                                }
+                                checked += 1
+                                i += 1
+                            }
+                        }
+
+                        // (a) input == delete(dictWord) (missing character in input)
+                        probeDeletes(hash: Self.fnv1a48(inputPtr), maxHits: intensity == .aggressive ? 16 : 10)
+
+                        // (b) delete(input) == dictWord (extra character) & delete(input) == delete(dictWord) (sub/transpose)
+                        var prevDelHash: UInt64 = .max
+                        for skip in 0..<len {
+                            let delHash = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: skip)
+                            if delHash == prevDelHash { continue }
+                            prevDelHash = delHash
+
+                            if let exactIdx = findExactIndex(hash: delHash, base: inputPtr.baseAddress!, length: len, skip1: skip, arenaBase: arenaBase) {
+                                let candIdx = Int32(exactIdx)
+                                if !hasSeen(candIdx) {
+                                    markSeen(candIdx)
+                                    evaluateCandidate(exactIdx)
                                 }
                             }
-                            probeDeletes(hash: h2, maxHits: 8, maxRank: 10_000)
+                            probeDeletes(hash: delHash, maxHits: intensity == .aggressive ? 16 : 10)
                         }
+
+                        // (c) SymSpell LookupCompound-style missing-space splitting for lowercase words only when
+                        //     no single-word correction was found (keeps proper nouns and typos intact).
+                        //     Runs before the distance-2 sweep, which would delete one of the two words.
+                        if bestIdx < 0 && !hasUpper && len >= 4 && len <= 16 && intensity != .light {
+                            if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
+                                return split == rawWord || isProtected(rawWord) ? nil : split
+                            }
+                        }
+
+                        // (d) Aggressive mode only: zero-extra-RAM edit-distance-2 sweep via 2-char input deletes
+                        //     against our existing exact + delete-1 tables (restricted to top 10,000 common English words).
+                        if allowEdit2 && (bestIdx < 0 || bestScore > 1.15) {
+                            for s1 in 0..<(len - 1) {
+                                for s2 in (s1 + 1)..<len {
+                                    let h2 = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2)
+                                    if let exact2 = findExactIndex(hash: h2, base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2, arenaBase: arenaBase) {
+                                        let candIdx = Int32(exact2)
+                                        if !hasSeen(candIdx) {
+                                            markSeen(candIdx)
+                                            evaluateCandidate(exact2, maxRank: 10_000)
+                                        }
+                                    }
+                                    probeDeletes(hash: h2, maxHits: 8, maxRank: 10_000)
+                                }
+                            }
+                        }
+
+                        // (e) Compact top-6,000 QWERTY-adjacent multi-typo fallback using first-byte CSR bucket
+                        //     (10x–20x fewer cache misses than scanning all 6,000 words) for lowercase longer words.
+                        //     Skips capitalized proper names so words like "Sanand" or "Pranav" are never mangled.
+                        if bestIdx < 0, len >= 6, len <= 16, (intensity == .balanced || intensity == .aggressive),
+                           rawWord.first?.isUppercase != true,
+                           let firstByte = inputPtr.baseAddress?[0] {
+                            let c0 = Int(firstByte) - 97
+                            if c0 >= 0 && c0 < 26 {
+                                let lo = Int(top6kFirstOffsets[c0])
+                                let hi = Int(top6kFirstOffsets[c0 + 1])
+                                // Below 2.1, so two far keys never pass: "sanjay" is not "santa".
+                                let fuzzyCap: Float = intensity == .aggressive ? 2.55 : min(2.0, Float(len) * 0.28)
+                                for pos in lo..<hi {
+                                    let idx = Int(top6kFirstWords[pos])
+                                    let candLen = Int(lengths[idx])
+                                    guard abs(len - candLen) <= 1 else { continue }
+                                    let candStart = Int(offsets[idx])
+                                    let cost = Self.damerauLevenshteinBytes(
+                                        a: inputPtr.baseAddress!, aLen: len,
+                                        b: arenaBase + candStart, bLen: candLen,
+                                        maxCost: fuzzyCap,
+                                        scratch: dlBase
+                                    )
+                                    guard cost <= fuzzyCap else { continue }
+                                    let score = cost - freqBoosts[idx] * 2.2
+                                    if score < bestScore {
+                                        bestScore = score
+                                        bestIdx = idx
+                                    }
+                                }
+                            }
+                        }
+
+                        guard bestIdx >= 0 else { return nil }
+                        let start = Int(offsets[bestIdx])
+                        let count = Int(lengths[bestIdx])
+                        var bestWord = String(decoding: arenaPtr[start..<(start + count)], as: UTF8.self)
+                        // The list holds bare "cant" and "whats", so finish the job for typos of contractions.
+                        if !Self.literalWords.contains(bestWord) { bestWord = Self.commonFixes[bestWord] ?? bestWord }
+                        let preserved = applyCase(of: rawWord, to: bestWord)
+                        return preserved == rawWord || isProtected(rawWord) ? nil : preserved
                     }
                 }
-
-                // (d) Compact top-6,000 QWERTY-adjacent multi-typo fallback for lowercase longer words (len >= 6)
-                //     when SymSpell + edits1 + compound split found nothing (e.g. "ketoars" -> "keyboard").
-                //     Skips capitalized proper names so words like "Sanand" or "Pranav" are never mangled.
-                if bestIdx < 0, len >= 6, len <= 16, (intensity == .balanced || intensity == .aggressive),
-                   rawWord.first?.isUppercase != true,
-                   let firstByte = inputPtr.baseAddress?[0] {
-                    let scanLimit = min(offsets.count, 6_000)
-                    // Below 2.1, so two far keys never pass: "sanjay" is not "santa".
-                    let fuzzyCap: Float = intensity == .aggressive ? 2.55 : min(2.0, Float(len) * 0.28)
-                    for idx in 0..<scanLimit {
-                        guard freqBoosts[idx] >= 0 else { continue }
-                        let candLen = Int(lengths[idx])
-                        guard abs(len - candLen) <= 1 else { continue }
-                        let candStart = Int(offsets[idx])
-                        guard arenaBase[candStart] == firstByte else { continue }
-                        let cost = Self.damerauLevenshteinBytes(
-                            a: inputPtr.baseAddress!, aLen: len,
-                            b: arenaBase + candStart, bLen: candLen
-                        )
-                        guard cost <= fuzzyCap else { continue }
-                        let score = cost - freqBoosts[idx] * 2.2
-                        if score < bestScore {
-                            bestScore = score
-                            bestIdx = idx
-                        }
-                    }
-                }
-
-                guard bestIdx >= 0 else { return nil }
-                let start = Int(offsets[bestIdx])
-                let count = Int(lengths[bestIdx])
-                var bestWord = String(decoding: arenaPtr[start..<(start + count)], as: UTF8.self)
-                // The list holds bare "cant" and "whats", so finish the job for typos of contractions.
-                if !Self.literalWords.contains(bestWord) { bestWord = Self.commonFixes[bestWord] ?? bestWord }
-                let preserved = applyCase(of: rawWord, to: bestWord)
-                return preserved == rawWord || isProtected(rawWord) ? nil : preserved
             }
         }
     }
@@ -547,8 +664,10 @@ public final class AutocorrectEngine: Sendable {
         for split in 2...(length - 2) {
             let leftBuf = UnsafeBufferPointer(start: bytes, count: split)
             let rightBuf = UnsafeBufferPointer(start: bytes + split, count: length - split)
-            guard let lIdx = findExactIndex(leftBuf), lIdx < maxRank, freqBoosts[lIdx] >= 0,
-                  let rIdx = findExactIndex(rightBuf), rIdx < maxRank, freqBoosts[rIdx] >= 0 else {
+            guard let lIdx = findExactIndex(hash: Self.fnv1a48(leftBuf), base: bytes, length: split, arenaBase: arenaBase),
+                  lIdx < maxRank, freqBoosts[lIdx] >= 0,
+                  let rIdx = findExactIndex(hash: Self.fnv1a48(rightBuf), base: bytes + split, length: length - split, arenaBase: arenaBase),
+                  rIdx < maxRank, freqBoosts[rIdx] >= 0 else {
                 continue
             }
             // Prefer splits where BOTH halves are very common (lower combined rank).
@@ -570,18 +689,13 @@ public final class AutocorrectEngine: Sendable {
     }
 
     @inline(__always)
-    private func findExactIndex(_ bytes: UnsafeBufferPointer<UInt8>) -> Int? {
-        guard let base = bytes.baseAddress else { return nil }
-        return findExactIndex(hash: Self.fnv1a48(bytes), base: base, length: bytes.count)
-    }
-
-    @inline(__always)
     private func findExactIndex(
         hash: UInt64,
         base: UnsafePointer<UInt8>,
         length: Int,
         skip1: Int = -1,
-        skip2: Int = -1
+        skip2: Int = -1,
+        arenaBase: UnsafePointer<UInt8>
     ) -> Int? {
         let targetLen = length - (skip1 >= 0 ? 1 : 0) - (skip2 >= 0 ? 1 : 0)
         guard targetLen > 0 else { return nil }
@@ -596,7 +710,7 @@ public final class AutocorrectEngine: Sendable {
                 var src = 0
                 for dst in 0..<targetLen {
                     while src == skip1 || src == skip2 { src += 1 }
-                    if arena[start + dst] != base[src] {
+                    if arenaBase[start + dst] != base[src] {
                         matched = false
                         break
                     }
@@ -659,37 +773,55 @@ public final class AutocorrectEngine: Sendable {
         return replacement
     }
 
-    // MARK: - Zero-Allocation QWERTY-Weighted Damerau-Levenshtein (3 Rolling Rows)
+    // MARK: - Zero-Allocation QWERTY-Weighted Damerau-Levenshtein (3 Rolling Rows + Row-Min Early Exit)
     @inline(__always)
     private static func damerauLevenshteinBytes(
         a: UnsafePointer<UInt8>, aLen: Int,
-        b: UnsafePointer<UInt8>, bLen: Int
+        b: UnsafePointer<UInt8>, bLen: Int,
+        maxCost: Float,
+        scratch: UnsafeMutablePointer<Float>
     ) -> Float {
         if aLen == 0 { return Float(bLen) }
         if bLen == 0 { return Float(aLen) }
 
         let stride = bLen + 1
-        // 3 rolling rows fit comfortably on the stack / L1D cache (<= 24+1 floats each).
-        return withUnsafeTemporaryAllocation(of: Float.self, capacity: stride * 3) { buf in
-            let ptr = buf.baseAddress!
-            var rowPrev2 = ptr
-            var rowPrev1 = ptr + stride
-            var rowCurr = ptr + stride * 2
+        var rowPrev2 = scratch
+        var rowPrev1 = scratch + stride
+        var rowCurr = scratch + stride * 2
 
-            for j in 0...bLen { rowPrev1[j] = Float(j) }
+        for j in 0...bLen { rowPrev1[j] = Float(j) }
+        var prevRowMin: Float = 0
 
+        return qwertyDist.withUnsafeBufferPointer { qPtr in
+            let qBase = qPtr.baseAddress!
             for i in 1...aLen {
                 let ai = a[i - 1]
                 let aiPrev = i > 1 ? a[i - 2] : 0
-                rowCurr[0] = Float(i)
+                let ia = Int(ai) - 97
+                let rowIsLetter = ia >= 0 && ia < 26
+                let aiRow = rowIsLetter ? (qBase + ia * 26) : qBase
+                let insertDup = (i > 1 && ai == aiPrev) ? Float(0.5) : Float(0.8)
+
+                let row0 = Float(i)
+                rowCurr[0] = row0
+                var currRowMin = row0
 
                 for j in 1...bLen {
                     let bj = b[j - 1]
-                    let subCost: Float = (ai == bj) ? 0.0 : keyDistance(ai, bj)
+                    let subCost: Float
+                    if ai == bj {
+                        subCost = 0.0
+                    } else if rowIsLetter {
+                        let ib = Int(bj) - 97
+                        subCost = (ib >= 0 && ib < 26) ? aiRow[ib] : 1.0
+                    } else {
+                        subCost = 1.0
+                    }
+                    let delCost: Float = (j > 1 && bj == b[j - 2]) ? 0.5 : 0.65
                     var best = min(
                         // Extra letter, then missing letter. Doubling slips are the cheapest of each.
-                        rowPrev1[j] + (i > 1 && ai == aiPrev ? 0.5 : 0.8),
-                        rowCurr[j - 1] + (j > 1 && bj == b[j - 2] ? 0.5 : 0.65),
+                        rowPrev1[j] + insertDup,
+                        rowCurr[j - 1] + delCost,
                         rowPrev1[j - 1] + subCost
                     )
                     if i > 1 && j > 1 && ai == b[j - 2] && aiPrev == bj {
@@ -697,7 +829,15 @@ public final class AutocorrectEngine: Sendable {
                         if trans < best { best = trans }
                     }
                     rowCurr[j] = best
+                    if best < currRowMin { currRowMin = best }
                 }
+
+                // Mathematically safe early exit: future rows only read rowPrev1 & rowCurr,
+                // and every edit cost is non-negative.
+                if prevRowMin > maxCost && currRowMin > maxCost {
+                    return maxCost + 1.0
+                }
+                prevRowMin = currRowMin
 
                 // Rotate row pointers with zero copying.
                 let tmp = rowPrev2
@@ -709,28 +849,43 @@ public final class AutocorrectEngine: Sendable {
         }
     }
 
-    @inline(__always)
-    private static func keyDistance(_ a: UInt8, _ b: UInt8) -> Float {
-        let ia = Int(a) - 97
-        let ib = Int(b) - 97
-        guard ia >= 0 && ia < 26 && ib >= 0 && ib < 26 else { return 1.0 }
-        return qwertyDist[ia * 26 + ib]
-    }
-
-    /// Completes `prefix` from the full list, most frequent first.
+    /// Completes `prefix` from the full list, most frequent first, using first-byte CSR bucket.
     public func completions(of prefix: String, limit: Int) -> [String] {
-        let bytes = Array(prefix.utf8)
-        guard limit > 0, bytes.count >= 2 else { return [] }
-        var out: [String] = []
-        for i in offsets.indices where Int(lengths[i]) > bytes.count && freqBoosts[i] >= 0 {
-            let start = Int(offsets[i])
-            guard arena[start] == bytes[0], arena[start..<(start + bytes.count)].elementsEqual(bytes) else { continue }
-            let word = String(decoding: arena[start..<(start + Int(lengths[i]))], as: UTF8.self)
-            // "didn" and "dont" are in the list, but should be offered as "didn't" and "don't".
-            out.append(Self.commonFixes[word] ?? word)
-            if out.count == limit { break }
+        let pLen = prefix.utf8.count
+        guard limit > 0, pLen >= 2, pLen <= 16 else { return [] }
+        return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: pLen) { buf in
+            var k = 0
+            for b in prefix.utf8 {
+                buf[k] = b
+                k += 1
+            }
+            let c0 = Int(buf[0]) - 97
+            guard c0 >= 0 && c0 < 26 else { return [] }
+            let lo = Int(firstByteOffsets[c0])
+            let hi = Int(firstByteOffsets[c0 + 1])
+            var out: [String] = []
+            out.reserveCapacity(limit)
+            arena.withUnsafeBufferPointer { arenaPtr in
+                guard let arenaBase = arenaPtr.baseAddress else { return }
+                for pos in lo..<hi {
+                    let i = Int(firstByteWords[pos])
+                    let wLen = Int(lengths[i])
+                    guard wLen > pLen else { continue }
+                    let start = Int(offsets[i])
+                    var matched = true
+                    for j in 1..<pLen where arenaBase[start + j] != buf[j] {
+                        matched = false
+                        break
+                    }
+                    guard matched else { continue }
+                    let word = String(decoding: arenaPtr[start..<(start + wLen)], as: UTF8.self)
+                    // "didn" and "dont" are in the list, but should be offered as "didn't" and "don't".
+                    out.append(Self.commonFixes[word] ?? word)
+                    if out.count == limit { break }
+                }
+            }
+            return out
         }
-        return out
     }
 
     // MARK: - Contractions & High-Frequency Typos

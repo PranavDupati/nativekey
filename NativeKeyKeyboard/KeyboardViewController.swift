@@ -1208,7 +1208,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 for sample in samples {
                     let sPt = sample.location(in: keysSurface)
                     if let lastSaved = session.points.last {
-                        if hypot(sPt.x - lastSaved.x, sPt.y - lastSaved.y) >= 1.5 {
+                        let sdx = sPt.x - lastSaved.x
+                        let sdy = sPt.y - lastSaved.y
+                        if sdx * sdx + sdy * sdy >= 2.25 {
                             session.points.append(sPt)
                         }
                     } else {
@@ -1406,9 +1408,22 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .swipe:
             session.points.append(point)
             fadeOutSwipeTrail()
-            let span = hypot(point.x - session.startPoint.x, point.y - session.startPoint.y)
-            let arcLen = zip(session.points, session.points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
-            let isLongEnough = span >= max(42.0, averageLetterKeyWidth * 1.15) || arcLen >= max(48.0, averageLetterKeyWidth * 1.35)
+            let sdx = point.x - session.startPoint.x
+            let sdy = point.y - session.startPoint.y
+            let minSpan = max(42.0, averageLetterKeyWidth * 1.15)
+            var isLongEnough = (sdx * sdx + sdy * sdy) >= (minSpan * minSpan)
+            if !isLongEnough {
+                let minArc = max(48.0, averageLetterKeyWidth * 1.35)
+                var arcLen: CGFloat = 0
+                let pts = session.points
+                for i in 1..<pts.count {
+                    arcLen += hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y)
+                    if arcLen >= minArc {
+                        isLongEnough = true
+                        break
+                    }
+                }
+            }
             // Never drop or mis-decode an accidental short glide during rapid tap typing.
             if !(isLongEnough && finishSwipeGesture(points: session.points)) {
                 commitTap(for: session)

@@ -41,11 +41,14 @@ public final class SwipeTypingEngine: Sendable {
 
     private struct Entry: Sendable {
         let word: String
-        let first: Int
-        let last: Int
+        let letterOffset: UInt32
+        let letterLen: UInt8
+        let first: UInt8
+        let last: UInt8
         let freqPrior: Float       // normalized log-frequency prior (~0...1)
     }
 
+    private let letterArena: [UInt8]   // contiguous 0...25 indices for all entries (zero per-word alloc)
     private let entriesByFirst: [[Entry]] // 26 buckets (a...z)
 
     /// Deduplicated lowercase-unique curated lexicon shared with `SuggestionEngine` and `AutocorrectEngine`.
@@ -65,8 +68,10 @@ public final class SwipeTypingEngine: Sendable {
 
     private init() {
         var buckets = Array(repeating: [Entry](), count: 26)
+        var arenaBuf: [UInt8] = []
+        arenaBuf.reserveCapacity(140_000)
         var seenSwipeKey = Set<String>()
-        seenSwipeKey.reserveCapacity(12_000)
+        seenSwipeKey.reserveCapacity(18_000)
 
         @inline(__always)
         func register(word: String, freqPrior: Float) {
@@ -74,24 +79,29 @@ public final class SwipeTypingEngine: Sendable {
             // "i'm" and friends always take a capital I, even mid-sentence.
             let word = lower.hasPrefix("i'") ? "I" + word.dropFirst() : word
             let freqPrior = AutocorrectEngine.neverSuggested.contains(lower) ? 0 : freqPrior
-            // Require at least two ASCII letters; apostrophes are ignored when swiping contractions.
+            guard seenSwipeKey.insert(lower).inserted else { return }
+
+            let startOffset = arenaBuf.count
             var first = -1
             var last = -1
-            var letterCount = 0
             for b in lower.utf8 where b >= 97 && b <= 122 {
-                let idx = Int(b - 97)
-                if first < 0 { first = idx }
-                last = idx
-                letterCount += 1
+                let idx = b - 97
+                if first < 0 { first = Int(idx) }
+                last = Int(idx)
+                arenaBuf.append(idx)
             }
-            guard letterCount >= 2 else { return }
-
-            guard seenSwipeKey.insert(lower).inserted else { return }
+            let letterCount = arenaBuf.count - startOffset
+            guard letterCount >= 2, letterCount <= 255 else {
+                arenaBuf.removeSubrange(startOffset..<arenaBuf.count)
+                return
+            }
 
             buckets[first].append(Entry(
                 word: word,
-                first: first,
-                last: last,
+                letterOffset: UInt32(startOffset),
+                letterLen: UInt8(letterCount),
+                first: UInt8(first),
+                last: UInt8(last),
                 freqPrior: freqPrior
             ))
         }
@@ -134,6 +144,7 @@ public final class SwipeTypingEngine: Sendable {
             register(word: raw, freqPrior: 0.96 - Float(rank) / Float(max(1, curated.count)) * 0.26)
         }
 
+        self.letterArena = arenaBuf
         self.entriesByFirst = buckets
     }
 
@@ -208,7 +219,6 @@ public final class SwipeTypingEngine: Sendable {
         var idealRaw: [SIMD2<Float>] = []
         idealRaw.reserveCapacity(20)
         var idealSampled = [SIMD2<Float>](repeating: .zero, count: n)
-        var idealShape = [SIMD2<Float>](repeating: .zero, count: n)
         var scored: [(word: String, score: Float)] = []
         scored.reserveCapacity(64)
 
@@ -220,82 +230,135 @@ public final class SwipeTypingEngine: Sendable {
         let sigmaLoc: Float = 1.15
         let invKW = 1.0 / kw
         let weights = Self.pointWeights
+        let maxStartErrSq = (1.55 * kw) * (1.55 * kw)
+        let maxEndErrSq = (1.65 * kw) * (1.65 * kw)
 
-        for sIdx in startCandidates {
-            let bucket = entriesByFirst[sIdx]
-            for entry in bucket where isEndCandidate[entry.last] {
-                // Build ideal polyline connecting the word's key centers (collapse repeated adjacent letters).
-                idealRaw.removeAll(keepingCapacity: true)
-                var valid = true
-                for b in entry.word.utf8 {
-                    let lower = (b >= 65 && b <= 90) ? (b &+ 32) : b
-                    guard lower >= 97 && lower <= 122 else { continue }
-                    let k = Int(lower - 97)
-                    guard hasKey[k] else { valid = false; break }
-                    let p = keyPos[k]
-                    if let prev = idealRaw.last, simd_distance_squared(prev, p) < 1.0 {
-                        continue
-                    }
-                    idealRaw.append(p)
-                }
-                guard valid, idealRaw.count >= 2 else { continue }
+        // SoA (Structure of Arrays) packs 32 points into 2×64B cache lines per axis for SIMD4 NEON.
+        var userSX = [Float](repeating: 0, count: n)
+        var userSY = [Float](repeating: 0, count: n)
+        var userShX = [Float](repeating: 0, count: n)
+        var userShY = [Float](repeating: 0, count: n)
+        for i in 0..<n {
+            userSX[i] = userSampled[i].x
+            userSY[i] = userSampled[i].y
+            userShX[i] = userShape[i].x
+            userShY[i] = userShape[i].y
+        }
+        var idealSX = [Float](repeating: 0, count: n)
+        var idealSY = [Float](repeating: 0, count: n)
 
-                // Cheap endpoint prune before resampling.
-                let startErr = simd_distance(startPt, idealRaw[0]) * invKW
-                if startErr > 1.55 { continue }
-                let endErr = simd_distance(endPt, idealRaw[idealRaw.count - 1]) * invKW
-                if endErr > 1.65 { continue }
-
-                let idealLen = resampleEquidistant(idealRaw, count: n, into: &idealSampled)
-                let maxLen = max(userLen, idealLen)
-                let lenRatioErr = abs(userLen - idealLen) / max(1.0, maxLen)
-                // Hard reject wildly mismatched lengths (e.g. short 2-letter swipe matching a 9-letter path).
-                if lenRatioErr > 0.70 { continue }
-
-                // Location Channel (endpoint-weighted distance in key-width units).
-                var locDist: Float = 0
-                for i in 0..<n {
-                    locDist += weights[i] * simd_distance(userSampled[i], idealSampled[i])
-                }
-                locDist *= invKW
-                if locDist > 1.85 { continue }
-
-                // Shape Channel (scale & translation invariant).
-                for i in 0..<n { idealShape[i] = idealSampled[i] }
-                normalizeShape(&idealShape, minSpan: kw * 0.65)
-                var shapeDist: Float = 0
-                for i in 0..<n {
-                    shapeDist += simd_distance(userShape[i], idealShape[i])
-                }
-                shapeDist /= Float(n)
-
-                // Corner / turning-point penalty: reward words whose letters cover user's pivot points.
-                var cornerPenalty: Float = 0
-                if !corners.isEmpty {
-                    var sumMin: Float = 0
-                    for corner in corners {
-                        var bestD2: Float = .greatestFiniteMagnitude
-                        for p in idealRaw {
-                            let d2 = simd_distance_squared(corner, p)
-                            if d2 < bestD2 { bestD2 = d2 }
+        letterArena.withUnsafeBufferPointer { lPtr in
+            guard let lBase = lPtr.baseAddress else { return }
+            for sIdx in startCandidates {
+                let bucket = entriesByFirst[sIdx]
+                for entry in bucket where isEndCandidate[Int(entry.last)] {
+                    // Build ideal polyline from contiguous letter arena (zero UTF-8 parsing!).
+                    idealRaw.removeAll(keepingCapacity: true)
+                    let lStart = Int(entry.letterOffset)
+                    let lCount = Int(entry.letterLen)
+                    var valid = true
+                    for offset in 0..<lCount {
+                        let k = Int(lBase[lStart + offset])
+                        guard hasKey[k] else { valid = false; break }
+                        let p = keyPos[k]
+                        if let prev = idealRaw.last, simd_distance_squared(prev, p) < 1.0 {
+                            continue
                         }
-                        sumMin += sqrt(bestD2) * invKW
+                        idealRaw.append(p)
                     }
-                    cornerPenalty = sumMin / Float(corners.count)
+                    guard valid, idealRaw.count >= 2 else { continue }
+
+                    // Cheap squared endpoint prune before any sqrt or resampling.
+                    let startErrSq = simd_distance_squared(startPt, idealRaw[0])
+                    if startErrSq > maxStartErrSq { continue }
+                    let endErrSq = simd_distance_squared(endPt, idealRaw[idealRaw.count - 1])
+                    if endErrSq > maxEndErrSq { continue }
+
+                    let idealLen = resampleEquidistant(idealRaw, count: n, into: &idealSampled)
+                    let maxLen = max(userLen, idealLen)
+                    let lenRatioErr = abs(userLen - idealLen) / max(1.0, maxLen)
+                    // Hard reject wildly mismatched lengths (e.g. short 2-letter swipe matching a 9-letter path).
+                    if lenRatioErr > 0.70 { continue }
+
+                    // Load SoA coordinates & compute SIMD4 Location Channel (8×4 = 32 points).
+                    var minX = idealSampled[0].x, maxX = idealSampled[0].x
+                    var minY = idealSampled[0].y, maxY = idealSampled[0].y
+                    var sumX: Float = 0, sumY: Float = 0
+                    for i in 0..<n {
+                        let px = idealSampled[i].x
+                        let py = idealSampled[i].y
+                        idealSX[i] = px
+                        idealSY[i] = py
+                        if px < minX { minX = px }
+                        if px > maxX { maxX = px }
+                        if py < minY { minY = py }
+                        if py > maxY { maxY = py }
+                        sumX += px
+                        sumY += py
+                    }
+
+                    var locAcc = SIMD4<Float>.zero
+                    for i in Swift.stride(from: 0, to: n, by: 4) {
+                        let ux = SIMD4<Float>(userSX[i], userSX[i+1], userSX[i+2], userSX[i+3])
+                        let uy = SIMD4<Float>(userSY[i], userSY[i+1], userSY[i+2], userSY[i+3])
+                        let ix = SIMD4<Float>(idealSX[i], idealSX[i+1], idealSX[i+2], idealSX[i+3])
+                        let iy = SIMD4<Float>(idealSY[i], idealSY[i+1], idealSY[i+2], idealSY[i+3])
+                        let w  = SIMD4<Float>(weights[i], weights[i+1], weights[i+2], weights[i+3])
+                        let dx = ux - ix
+                        let dy = uy - iy
+                        locAcc += w * (dx * dx + dy * dy).squareRoot()
+                    }
+                    let locDist = (locAcc.x + locAcc.y + locAcc.z + locAcc.w) * invKW
+                    if locDist > 1.85 { continue }
+
+                    // Vectorized SIMD4 Shape Channel (center + uniform scale inline — zero extra copy!).
+                    let invN: Float = 1.0 / Float(n)
+                    let cx = SIMD4<Float>(repeating: sumX * invN)
+                    let cy = SIMD4<Float>(repeating: sumY * invN)
+                    let span = max(kw * 0.65, max(maxX - minX, maxY - minY))
+                    let sc = SIMD4<Float>(repeating: Self.canonicalScale / span)
+                    var shapeAcc = SIMD4<Float>.zero
+                    for i in Swift.stride(from: 0, to: n, by: 4) {
+                        let ux = SIMD4<Float>(userShX[i], userShX[i+1], userShX[i+2], userShX[i+3])
+                        let uy = SIMD4<Float>(userShY[i], userShY[i+1], userShY[i+2], userShY[i+3])
+                        let ix = (SIMD4<Float>(idealSX[i], idealSX[i+1], idealSX[i+2], idealSX[i+3]) - cx) * sc
+                        let iy = (SIMD4<Float>(idealSY[i], idealSY[i+1], idealSY[i+2], idealSY[i+3]) - cy) * sc
+                        let dx = ux - ix
+                        let dy = uy - iy
+                        shapeAcc += (dx * dx + dy * dy).squareRoot()
+                    }
+                    let shapeDist = (shapeAcc.x + shapeAcc.y + shapeAcc.z + shapeAcc.w) * invN
+
+                    // Corner / turning-point penalty: reward words whose letters cover user's pivot points.
+                    var cornerPenalty: Float = 0
+                    if !corners.isEmpty {
+                        var sumMin: Float = 0
+                        for corner in corners {
+                            var bestD2: Float = .greatestFiniteMagnitude
+                            for p in idealRaw {
+                                let d2 = simd_distance_squared(corner, p)
+                                if d2 < bestD2 { bestD2 = d2 }
+                            }
+                            sumMin += sqrt(bestD2) * invKW
+                        }
+                        cornerPenalty = sumMin / Float(corners.count)
+                    }
+
+                    // SHARK2 Gaussian negative-log-likelihood score (lower = better match).
+                    let startErr = sqrt(startErrSq) * invKW
+                    let endErr = sqrt(endErrSq) * invKW
+                    let normS = shapeDist / sigmaShape
+                    let normL = locDist / sigmaLoc
+                    let totalScore = shapeWeight * (normS * normS)
+                        + locWeight * (normL * normL)
+                        + (startErr * 0.42)
+                        + (endErr * 0.50)
+                        + (cornerPenalty * 0.34)
+                        + (lenRatioErr * 0.48)
+                        - (entry.freqPrior * 0.07)
+
+                    scored.append((entry.word, totalScore))
                 }
-
-                // SHARK2 Gaussian negative-log-likelihood score (lower = better match).
-                let normS = shapeDist / sigmaShape
-                let normL = locDist / sigmaLoc
-                let totalScore = shapeWeight * (normS * normS)
-                    + locWeight * (normL * normL)
-                    + (startErr * 0.42)
-                    + (endErr * 0.50)
-                    + (cornerPenalty * 0.34)
-                    + (lenRatioErr * 0.48)
-                    - (entry.freqPrior * 0.07)
-
-                scored.append((entry.word, totalScore))
             }
         }
 
