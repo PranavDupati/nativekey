@@ -64,7 +64,7 @@ final class KeyboardGlassKeyView: UIView {
         addSubview(titleLabel)
 
         iconView.isUserInteractionEnabled = false
-        iconView.contentMode = .scaleAspectFit
+        iconView.contentMode = .center
         addSubview(iconView)
 
         // Without this VoiceOver cannot see the keys at all: it only finds the bare touch surface.
@@ -94,13 +94,7 @@ final class KeyboardGlassKeyView: UIView {
             titleLabel.alpha = 1.0
         }
 
-        let iconSize = min(bounds.height * 0.42, 20.5)
-        iconView.frame = CGRect(
-            x: (bounds.width - iconSize) / 2,
-            y: (bounds.height - iconSize) / 2,
-            width: iconSize,
-            height: iconSize
-        )
+        iconView.frame = bounds.insetBy(dx: 2, dy: 2)
     }
 
     /// Updates flick visuals directly without triggering a synchronous layout pass during 120 Hz drags.
@@ -164,8 +158,26 @@ final class KeyboardGlassKeyView: UIView {
         titleLabel.isHidden = (systemImage != nil)
 
         if let systemImage {
-            let weight: UIImage.SymbolWeight = (spec.kind == .shift && isActiveModifier) ? .semibold : .regular
-            let config = UIImage.SymbolConfiguration(pointSize: spec.kind == .returnKey ? 18.5 : 18, weight: weight)
+            let pointSize: CGFloat
+            let weight: UIImage.SymbolWeight
+            switch spec.kind {
+            case .backspace:
+                pointSize = 20.5
+                weight = .medium
+            case .returnKey:
+                pointSize = 20.5
+                weight = .medium
+            case .shift:
+                pointSize = 19.5
+                weight = isActiveModifier ? .semibold : .medium
+            case .dismiss:
+                pointSize = 20.0
+                weight = .medium
+            default:
+                pointSize = 19.5
+                weight = .medium
+            }
+            let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
             iconView.image = UIImage(systemName: systemImage, withConfiguration: config)
             iconView.isHidden = false
         } else {
@@ -176,8 +188,10 @@ final class KeyboardGlassKeyView: UIView {
         switch spec.kind {
         case .character, .comma, .period:
             titleLabel.font = .systemFont(ofSize: hasFlickLabel ? 21 : 23, weight: .regular)
-        case .modeSwitch, .returnKey:
-            titleLabel.font = .systemFont(ofSize: 15.5, weight: .regular)
+        case .modeSwitch:
+            titleLabel.font = .systemFont(ofSize: 16.5, weight: .medium)
+        case .returnKey:
+            titleLabel.font = .systemFont(ofSize: 16.0, weight: .medium)
         default:
             titleLabel.font = .systemFont(ofSize: 17, weight: .regular)
         }
@@ -205,8 +219,8 @@ final class KeyboardGlassKeyView: UIView {
             case .shifted: symbolName = "shift.fill"
             case .capsLocked: symbolName = "capslock.fill"
             }
-            let weight: UIImage.SymbolWeight = isActiveModifier ? .semibold : .regular
-            iconView.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 18, weight: weight))
+            let weight: UIImage.SymbolWeight = isActiveModifier ? .semibold : .medium
+            iconView.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19.5, weight: weight))
             updateColors(pressed: false)
         default:
             break
