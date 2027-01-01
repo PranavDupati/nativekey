@@ -1533,7 +1533,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     /// The correction for `word`, which ends `before`, or nil when it should stay as typed.
     private func autocorrection(for word: String, in before: String, intensity: AutocorrectIntensity) -> String? {
         // Ending a word may wait for the dictionary. Refreshing the bar checks first and never does.
-        return (autocorrectEngine ?? .shared).correction(for: word, intensity: intensity) { word in
+        let engine = autocorrectEngine ?? .shared
+        autocorrectEngine = engine
+        return engine.correction(for: word, intensity: intensity) { word in
             // A capital in the middle of a sentence is a name.
             let lead = before.dropLast(word.count).trimmingCharacters(in: .whitespaces)
             if word.first?.isUppercase == true, let last = lead.last, !".!?\n".contains(last) { return true }
