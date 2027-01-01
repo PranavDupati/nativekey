@@ -147,6 +147,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var suggestionContext: EditContext?
     private var autoSpaceContext: EditContext?
     private var swipedWord: String?
+    /// The word at the caret was typed from its first letter, so letters after the caret are another word.
+    private var typedFromWordStart = false
+    /// A digit or symbol was typed since its page opened, so Space returns to letters.
+    private var typedOnPage = false
     private var activeSessions: [ObjectIdentifier: TouchSession] = [:]
     // Cached per-field traits & spell-check results eliminate synchronous XPC/UITextChecker stalls per keystroke.
     private static let documentIdentifierSelector = NSSelectorFromString("documentIdentifier")
@@ -616,7 +620,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             sheetGlassView?.removeFromSuperview()
             sheetGlassView = nil
             sheetRimLayer.path = nil
-            sheetContainer.backgroundColor = .clear
             floatingDragHandle.isHidden = true
         }
         sheetContainer.bringSubviewToFront(floatingDragHandle)
@@ -631,6 +634,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func applyHeightConstraint() {
         let barVisible = shouldShowTopBar
         topBarContainer.isHidden = !barVisible
+        // Switched off but needed for its globe: show only that.
+        topBarView.alpha = settings.showTopBar || drawerMode != .none ? 1 : 0
         topBarHeightConstraint?.constant = barVisible ? 40 : 0
         topBarTopConstraint?.constant = barVisible ? 4 : 2
 
@@ -669,7 +674,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         } else {
             // The system backdrop follows the host. A forced theme needs its own, or key text is unreadable.
             let matchesBackdrop = settings.appearance == .system || dark == (traitCollection.userInterfaceStyle == .dark)
-            sheetContainer.backgroundColor = matchesBackdrop ? .clear : UIColor(white: dark ? 0.12 : 0.84, alpha: 0.96)
+            // iOS drops touches where a keyboard draws nothing, so a fully clear sheet loses every tap between keys.
+            sheetContainer.backgroundColor = matchesBackdrop ? UIColor(white: dark ? 0 : 1, alpha: 0.02) : UIColor(white: dark ? 0.12 : 0.84, alpha: 0.96)
             sheetRimLayer.strokeColor = UIColor.clear.cgColor
         }
 
@@ -1079,7 +1085,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             // so fast overlapping taps, flicks, swipes and deletes never reorder.
             for existing in activeSessions.values.sorted(by: { $0.startTime < $1.startTime })
             where !existing.committed && existing.mode != .cursorScrub && existing.initialKey.spec.kind != .dismiss {
-                lastRollover = Date()
+                if existing.mode == .pending {
+                    switch existing.initialKey.spec.kind {
+                    case .character, .comma, .period, .space: lastRollover = Date() // A pinch takes this one back.
+                    default: break
+                    }
+                }
                 if existing.initialKey.spec.kind == .shift, shiftState == .shifted,
                    case .character? = nearestKey(to: touch.location(in: keysSurface))?.spec.kind {
                     // Shift + letter at an automatic capital keeps Shift on instead of toggling it off.
@@ -1116,12 +1127,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 scheduleLongPress(for: session)
 
             case .space:
-                // Ready for tap OR horizontal cursor scrubbing.
-                break
+                // Holding Space moves the caret and never types, as on the system keyboard.
+                afterHold(session, milliseconds: 450) { [weak self] live in
+                    live.mode = .cursorScrub
+                    live.lastScrubX = live.lastPoint.x
+                    self?.holdHaptic()
+                }
 
             case .modeSwitch:
                 // No callout popup on modifier keys (matches native iOS 27); long-press opens Quick Settings.
-                scheduleModeSwitchSettingsPress(for: session)
+                afterHold(session, milliseconds: 450) { [weak self] live in
+                    live.mode = .longPressPopup
+                    live.initialKey.setPressed(false)
+                    self?.holdHaptic()
+                    self?.toggleDrawer(.settings)
+                }
 
             case .shift, .returnKey, .dismiss:
                 // Native iOS 27 shows press-down scale only on modifier/action keys.
@@ -1341,8 +1361,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
         case .backspaceScrub:
-            // A tap that slipped a little to the left is still a tap.
-            let slipped = backspaceScrubState?.didSelect == false && session.startPoint.x - point.x < 24
+            // A quick tap that slipped a little to the left is still a tap.
+            let slipped = backspaceScrubState?.didSelect == false && session.startPoint.x - point.x < 24 &&
+                CACurrentMediaTime() - session.startTime < 0.25
             finishBackspaceScrub(commit: true)
             if slipped { performBackspace() }
 
@@ -1445,7 +1466,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if key.spec.kind != .shift { lastShiftTapTime = .distantPast }
         switch key.spec.kind {
         case .character(let text):
+            typedOnPage = currentPage != .letters
+            let startsWord = shadowBefore.last?.isLetter != true
             insertKeyText(text)
+            if startsWord { typedFromWordStart = true }
             typedWordDocument = cachedTraitsDocID ?? safeDocumentID(of: textDocumentProxy)
             if shiftState == .shifted && !isShiftHeld {
                 setShiftStateInPlace(.lowercase)
@@ -1459,6 +1483,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         case .space:
             handleSpaceTap()
+            if typedOnPage, textDocumentProxy.keyboardType != .numbersAndPunctuation { showPage(.letters) }
 
         case .returnKey:
             insertKeyText("\n")
@@ -1481,10 +1506,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             dismissKeyboard()
 
         case .modeSwitch(let target, _):
-            currentPage = target
-            rebuildKeys()
-            updateAutoCapitalization()
+            showPage(target)
         }
+    }
+
+    private func showPage(_ page: KeyboardPage) {
+        typedOnPage = false
+        currentPage = page
+        rebuildKeys()
+        updateAutoCapitalization()
     }
 
     /// Inserts one key's text. Punctuation from any page, flick or popup ends the word and corrects it.
@@ -1528,7 +1558,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let autoIntensity = settings.effectiveAutocorrectIntensity
         guard autoIntensity != .off,
               isAutocorrectAllowedForField(),
-              textDocumentProxy.documentContextAfterInput?.first?.isLetter != true else {
+              typedFromWordStart || textDocumentProxy.documentContextAfterInput?.first?.isLetter != true else {
             return false
         }
         let docID = safeDocumentID(of: textDocumentProxy)
@@ -1676,6 +1706,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         historyTracker.reset()
         historyContext = nil
         suggestionContext = nil
+        typedFromWordStart = false
         clearPendingEdits()
     }
 
@@ -1802,7 +1833,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let now = Date()
         validateHistory()
         if settings.doubleSpacePeriod, historyContext != nil,
-           now.timeIntervalSince(lastSpaceTapTime) < 0.32,
+           now.timeIntervalSince(lastSpaceTapTime) < 0.6,
            let before = textDocumentProxy.documentContextBeforeInput,
            before.hasSuffix(" "),
            let ending = before.dropLast().last, !ending.isWhitespace, !".,!?;:…".contains(ending) {
@@ -1826,7 +1857,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         validateHistory()
         if let auto = lastAutocorrect, historyContext != nil, historyTracker.canUndo,
            textDocumentProxy.documentContextBeforeInput?.hasSuffix(auto.corrected + auto.trailing) == true {
-            AutocorrectEngine.shared.rememberWord(auto.original)
+            // One Backspace may only be after the space, so just the quoted suggestion teaches a word for good.
+            if auto.original.count > 1 { AutocorrectEngine.shared.ignoreForSession(auto.original) }
             replayHistory(undo: true)
             return
         }
@@ -1836,7 +1868,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let context = editContext
         textDocumentProxy.deleteBackward()
         if let last, let context, let updated = editContext,
-           updated.document == context.document, updated != context {
+           updated.document == context.document, updated.before != context.before { // `==` ignores a shorter "11" after "111".
             historyTracker.recordDelete(String(last))
             historyContext = updated
         } else {
@@ -2095,7 +2127,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         suggestionContext = context
         let count = useFullPadLayout ? 5 : 3
         // Inside a word there is nothing safe to offer: a tap would replace only its first half.
-        let insideWord = snap.after?.first?.isLetter == true && snap.before?.last?.isLetter == true
+        let insideWord = !typedFromWordStart && snap.after?.first?.isLetter == true && snap.before?.last?.isLetter == true
         // Nor are sentence starters a replacement for selected text.
         var suggestions = insideWord || cachedHasSelection
             ? Array(repeating: "", count: count)
@@ -2106,7 +2138,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if autoIntensity != .off, autocorrectEngine != nil,
            typedWordDocument == docID,
            isAutocorrectAllowedForField(),
-           snap.after?.first?.isLetter != true,
+           !insideWord,
            let effectiveBefore, let currentWord = AutocorrectEngine.candidate(in: effectiveBefore) {
             if let fix = autocorrection(for: currentWord, in: effectiveBefore, intensity: autoIntensity) {
                 pendingAutocorrect = (original: currentWord, corrected: fix)
@@ -2232,38 +2264,31 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keyCalloutView.isHidden = true
     }
 
-    private func scheduleModeSwitchSettingsPress(for session: TouchSession) {
+    /// Runs `action` if the finger is still resting on its key after `milliseconds`.
+    private func afterHold(_ session: TouchSession, milliseconds: Int, perform action: @escaping (TouchSession) -> Void) {
         cancelLongPress()
         let id = session.id
         longPressOwner = id
         longPressTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(450))
+            try? await Task.sleep(for: .milliseconds(milliseconds))
             guard !Task.isCancelled, let self, self.longPressOwner == id,
                   let live = self.activeSessions[id], !live.committed,
                   live.mode == .pending else { return }
-            live.mode = .longPressPopup
-            self.hideCallout()
-            live.initialKey.setPressed(false)
-            if self.settings.enableHaptics {
-                self.impactGenerator.impactOccurred(intensity: 0.50)
-            }
-            self.toggleDrawer(.settings)
+            action(live)
         }
     }
 
     private func scheduleLongPress(for session: TouchSession) {
         cancelLongPress()
         guard !session.currentKey.spec.alternatives.isEmpty else { return }
-        let id = session.id
-        longPressOwner = id
-        longPressTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .milliseconds(420))
-            guard !Task.isCancelled, let self, self.longPressOwner == id,
-                  let live = self.activeSessions[id], !live.committed,
-                  live.mode == .pending else { return }
+        afterHold(session, milliseconds: 420) { [weak self] live in
             live.mode = .longPressPopup
-            self.presentAlternatives(for: live.currentKey)
+            self?.presentAlternatives(for: live.currentKey)
         }
+    }
+
+    private func holdHaptic() {
+        if settings.enableHaptics { impactGenerator.impactOccurred(intensity: 0.50) }
     }
 
     private func cancelLongPress() {

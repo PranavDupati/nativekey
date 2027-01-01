@@ -8,7 +8,7 @@ Planned enhancements after optimizing and stabilizing the current `nativekey` fe
 - [ ] **Contextual next-word prediction (offline bigram/neural experiments)**
   - Experiment with a compact top-N slice of [`wolfgarbe/SymSpell`](https://github.com/wolfgarbe/SymSpell)'s 243k English bigram frequency dictionary (MIT License) for context-aware next-word suggestions, kept strictly offline and within the iOS keyboard extension's memory budget.
 - [x] **On-device personal dictionary & learning**
-  - Persists user-accepted/reverted words locally across sessions via `SharedStore` (no cloud sync).
+  - Persists words kept by tapping the quoted suggestion locally across sessions via `SharedStore` (no cloud sync).
 - [ ] **Automated unit test target**
   - Add XCTest coverage for `AutocorrectEngine`, `SuggestionEngine`, `SwipeTypingEngine`, and `TextHistoryTracker`.
 - [ ] **Hardware profiling pass**

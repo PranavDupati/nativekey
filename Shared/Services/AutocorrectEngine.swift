@@ -308,14 +308,12 @@ public final class AutocorrectEngine: Sendable {
         ignoredWordsInSession.withLock { _ = $0.insert(lower) }
     }
 
-    /// Persists a user-kept word (reverted autocorrect or quoted literal tap) locally across sessions.
-    /// A well-known typo is only kept for the session.
+    /// Keeps a word the user chose by tapping it in quotes, on this device and across sessions.
     public func rememberWord(_ word: String) {
         let lower = word.lowercased()
         guard lower.count >= 2 && lower.count <= 24,
               lower.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { return }
         ignoredWordsInSession.withLock { _ = $0.insert(lower) }
-        guard Self.commonFixes[lower] == nil else { return }
         let snapshot = learnedWords.withLock { set -> Set<String>? in
             guard set.insert(lower).inserted else { return nil }
             return set

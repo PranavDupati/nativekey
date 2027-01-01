@@ -143,9 +143,9 @@ struct NativeKeyRegressionChecks {
         for start in ["", "  ", "Hi.\n", "Done. ", "Done.  ", "Done. \"", "“"] { precondition(SuggestionEngine.startsSentence(after: start), start) }
         for middle in ["Done.", "don'", "said \"", "hi ", "Hi"] { precondition(!SuggestionEngine.startsSentence(after: middle), middle) }
         for word in ["sooo", "loveee", "sanjay", "wyd", "hru", "tmr", "fiance"] { precondition(engine.correction(for: word) == nil, word) }
-        engine.rememberWord("teh")
+        engine.ignoreForSession("teh")
         engine.clearSessionIgnores()
-        precondition(engine.correction(for: "teh") == "the", "one revert must not disable a common fix for good")
+        precondition(engine.correction(for: "teh") == "the", "one revert must not disable a fix for good")
         precondition(SuggestionEngine.extractCurrentWord(from: "my cafe\u{301}") == "café")
         precondition(suggestions.suggestions(for: "Don'").contains("Don't"))
         for quote in ["’", "‘"] {

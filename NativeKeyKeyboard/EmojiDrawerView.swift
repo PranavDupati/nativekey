@@ -110,8 +110,8 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
             var delay = 440
             while true {
                 try? await Task.sleep(for: .milliseconds(delay))
-                // `isTracking` ends the loop on lift or cancel; the rest covers a drawer that closed meanwhile.
-                guard !Task.isCancelled, let self, self.deleteButton.isTracking,
+                // Ends on lift, cancel or dragging off the button; the rest covers a drawer that closed meanwhile.
+                guard !Task.isCancelled, let self, self.deleteButton.isTracking, self.deleteButton.isTouchInside,
                       !self.isHidden, self.window != nil else { return }
                 self.deleteRepeated = true
                 self.delegate?.emojiDrawerDidTapBackspace()
