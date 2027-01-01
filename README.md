@@ -13,6 +13,15 @@ A free, open-source, **100% offline** custom keyboard for **iOS 26/27** and **iP
 - **iPadOS optimizations**: Edge-to-edge Portrait & Landscape layouts, 5 word suggestions, wide Return/Search key, double Shift, Dismiss key, plus an in-extension draggable compact floating card mode.
 - **macOS Live Demo (`NativeKeyLiveDemo`)**: App-sandboxed, zero-network SwiftUI preview window for quick iteration across iPhone, iPad Portrait/Landscape, and Floating layouts.
 
+## Install on iPhone / iPad (Free — No Paid Apple Developer Account)
+Download the latest unsigned `.ipa` from [Releases](https://github.com/PranavDupati/nativekey/releases) and sideload it using **SideStore** or **AltStore** with your own free Apple ID:
+1. Install [SideStore](https://sidestore.io) (recommended — auto-refreshes over Wi-Fi) or [AltStore](https://altstore.io).
+2. Download `nativekey-*-unsigned.ipa` from the latest GitHub Release onto your iPhone/iPad.
+3. Open **SideStore / AltStore → My Apps → `+`** and select the downloaded `.ipa`.
+   - When prompted about extensions, keep **`NativeKeyKeyboard`** enabled (it is required for the keyboard itself).
+4. Once installed, go to **Settings → General → Keyboard → Keyboards → Add New Keyboard… → nativekey** (optionally enable **Allow Full Access** for cross-app clipboard history).
+5. Free Apple IDs require a refresh every 7 days (SideStore handles this automatically over Wi-Fi with StikDebug / WireGuard VPN).
+
 ## Getting Started (Contributors)
 1. Install **Xcode 27+** and **XcodeGen** (`brew install xcodegen`).
 2. Copy the local signing template (gitignored):
