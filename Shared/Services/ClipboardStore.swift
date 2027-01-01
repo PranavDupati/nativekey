@@ -26,10 +26,24 @@ public final class ClipboardStore: ObservableObject {
         sortItems()
     }
 
+    /// Detects common high-risk secrets (tokens, private keys, API keys) so silent auto-capture
+    /// does not persist credentials into plaintext local clipboard storage.
+    public static func looksLikeSecret(_ text: String) -> Bool {
+        if text.contains("-----BEGIN ") && text.contains("PRIVATE KEY") { return true }
+        let prefixes = ["ghp_", "gho_", "ghu_", "ghs_", "github_pat_", "glpat-", "xoxb-", "xoxp-", "sk_live_", "sk_test_", "AKIA", "ASIA", "AIza"]
+        for prefix in prefixes where text.contains(prefix) {
+            return true
+        }
+        return false
+    }
+
     @discardableResult
     public func add(_ rawText: String, sourceNote: String = "Clipboard") -> Bool {
         let size = rawText.utf8.count
         guard size <= Self.maxClipBytes, !rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        if sourceNote == "ClipboardAuto", Self.looksLikeSecret(rawText) {
             return false
         }
         reload()

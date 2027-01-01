@@ -70,6 +70,9 @@ SOFTWARE.
 - **KeyboardKit** ([`KeyboardKit/KeyboardKit`](https://github.com/KeyboardKit/KeyboardKit)) & **Unexpected Keyboard** ([`Julow/Unexpected-Keyboard`](https://github.com/Julow/Unexpected-Keyboard), GPL-3.0) — referenced conceptually for iOS `UIInputViewController` gesture/flick trade-offs and touch-cancel recovery patterns.
 - **Usability Guided Key-Target Resizing for Soft Keyboards** (Asela Gunawardana, Tim Paek & Christopher Meek, ACM CHI 2010 / Microsoft Research) — Bayesian combination of bivariate Gaussian touch likelihood and next-letter dictionary probabilities (`KeyTargetResolver.swift`, `AutocorrectEngine.nextLetterPriors`).
 
+## Security Audit Reference
+- **[vibe-security-skill](https://github.com/raroque/vibe-security-skill)** by **Chris Raroque** & **Aloa** (MIT License) — referenced for secrets, client-storage, and mobile security audit checks.
+
 ## Design Inspiration
 - **[Function Keyboard](https://apps.apple.com/us/app/function-keyboard/id6830250521)** by **Jake Mor** — visual inspiration for the optional **Bubbled Side Buttons** top-bar style (`bubbleTopBarActions`). All code and graphics in `nativekey` are independently written.
 - **Two-way backspace scrubbing concept** by **[@peterdev934](https://x.com/peterdev934/status/2137511379162599801)** (*"backspace should work both ways"*) — interaction inspiration for `nativekey`'s Liquid Glass non-destructive drag-left/drag-right deletion scrubber (`BackspaceScrubBarView.swift`). All UI and implementation are independently written.

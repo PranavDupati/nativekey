@@ -5,57 +5,66 @@ struct LiveTestView: View {
     @State private var realInputText = ""
     @FocusState private var isRealFieldFocused: Bool
 
-    private let quickPrompts = [
-        "Pull down Q → 1",
-        "Swipe “hello”",
-        "Slide left on ⌫",
-        "Hold top bar or 123 for Settings"
+    private let quickPrompts: [(icon: String, text: String)] = [
+        ("arrow.down.to.line", "Pull down Q → 1"),
+        ("scribble.variable", "Swipe “hello”"),
+        ("delete.left", "Slide left on ⌫"),
+        ("slider.horizontal.3", "Hold top bar or 123")
     ]
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    TextField("Tap here, then switch with 🌐", text: $realInputText, axis: .vertical)
-                        .textFieldStyle(.plain)
-                        .lineLimit(4...8)
-                        .focused($isRealFieldFocused)
-                        .padding(14)
-                        .frame(minHeight: 112, alignment: .topLeading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .fill(Color(.secondarySystemGroupedBackground))
-                        )
-                        .contentShape(Rectangle())
-                        .onTapGesture { isRealFieldFocused = true }
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .trailing, spacing: 8) {
+                        TextField("Tap here, then switch with 🌐", text: $realInputText, axis: .vertical)
+                            .textFieldStyle(.plain)
+                            .lineLimit(4...8)
+                            .focused($isRealFieldFocused)
+                            .padding(16)
+                            .frame(minHeight: 120, alignment: .topLeading)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(Color(.secondarySystemGroupedBackground))
+                            )
+                            .contentShape(Rectangle())
+                            .onTapGesture { isRealFieldFocused = true }
 
-                    if !realInputText.isEmpty {
-                        HStack {
-                            Spacer()
-                            Button("Clear") {
+                        if !realInputText.isEmpty {
+                            Button {
                                 realInputText = ""
+                            } label: {
+                                Label("Clear", systemImage: "xmark.circle.fill")
+                                    .font(.caption.weight(.medium))
                             }
-                            .font(.caption.weight(.medium))
+                            .buttonStyle(.bordered)
+                            .buttonBorderShape(.capsule)
+                            .controlSize(.small)
                         }
                     }
 
-                    Text("Things to try")
+                    Text("THINGS TO TRY")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .padding(.top, 4)
+                        .padding(.horizontal, 4)
 
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                        ForEach(quickPrompts, id: \.self) { tip in
-                            Text(tip)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .fill(Color(.secondarySystemGroupedBackground))
-                                )
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+                        ForEach(quickPrompts, id: \.text) { tip in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Image(systemName: tip.icon)
+                                    .font(.system(size: 16, weight: .semibold))
+                                    .foregroundStyle(Color.accentColor)
+                                Text(tip.text)
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(.primary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .padding(14)
+                            .background(
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(Color(.secondarySystemGroupedBackground))
+                            )
                         }
                     }
                 }

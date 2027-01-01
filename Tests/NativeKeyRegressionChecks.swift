@@ -162,6 +162,12 @@ struct NativeKeyRegressionChecks {
             NeuralSwipeEngine.TouchSample(point: CGPoint(x: 100, y: 10), timeMs: 16)
         ]
         precondition(neural.decode(samples: nanTrace, keyFrames: qwertyFrames, maxResults: 3).isEmpty)
+        // Secret-pattern filter protects auto-captured clipboard storage.
+        precondition(ClipboardStore.looksLikeSecret("ghp_1234567890abcdef1234567890"))
+        precondition(ClipboardStore.looksLikeSecret("AKIAIOSFODNN7EXAMPLE"))
+        precondition(ClipboardStore.looksLikeSecret("sk_live_abc123"))
+        precondition(ClipboardStore.looksLikeSecret("-----BEGIN RSA PRIVATE KEY-----\nabc"))
+        precondition(!ClipboardStore.looksLikeSecret("Meeting moved to 3:30 PM!"))
 
         let history = TextHistoryTracker()
         history.recordInsert("hello")

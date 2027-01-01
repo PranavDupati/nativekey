@@ -32,32 +32,33 @@ struct DrawerPalette {
     let accentForeground: UIColor
 
     static func resolve(isDark: Bool) -> DrawerPalette {
+        let solid = UIAccessibility.isReduceTransparencyEnabled
         if isDark {
             return DrawerPalette(
                 isDark: true,
-                primaryText: UIColor.white.withAlphaComponent(0.92),
-                secondaryText: UIColor.white.withAlphaComponent(0.58),
-                tertiaryText: UIColor.white.withAlphaComponent(0.38),
-                cardFill: UIColor.white.withAlphaComponent(0.09),
-                cardBorder: UIColor.white.withAlphaComponent(0.09),
-                separator: UIColor.white.withAlphaComponent(0.09),
-                iconButtonFill: UIColor.white.withAlphaComponent(0.16),
-                segmentSelectedFill: UIColor.white.withAlphaComponent(0.24),
-                accentFill: UIColor.white.withAlphaComponent(0.20),
+                primaryText: UIColor.white.withAlphaComponent(0.95),
+                secondaryText: UIColor.white.withAlphaComponent(solid ? 0.72 : 0.60),
+                tertiaryText: UIColor.white.withAlphaComponent(solid ? 0.52 : 0.40),
+                cardFill: solid ? UIColor(white: 0.22, alpha: 1.0) : UIColor.white.withAlphaComponent(0.09),
+                cardBorder: UIColor.white.withAlphaComponent(solid ? 0.16 : 0.09),
+                separator: UIColor.white.withAlphaComponent(solid ? 0.18 : 0.10),
+                iconButtonFill: UIColor.white.withAlphaComponent(solid ? 0.24 : 0.16),
+                segmentSelectedFill: UIColor.white.withAlphaComponent(solid ? 0.34 : 0.24),
+                accentFill: UIColor.white.withAlphaComponent(solid ? 0.28 : 0.20),
                 accentForeground: .white
             )
         }
         return DrawerPalette(
             isDark: false,
-            primaryText: UIColor.black.withAlphaComponent(0.88),
-            secondaryText: UIColor.black.withAlphaComponent(0.52),
-            tertiaryText: UIColor.black.withAlphaComponent(0.34),
-            cardFill: UIColor.white.withAlphaComponent(0.76),
-            cardBorder: UIColor.black.withAlphaComponent(0.06),
-            separator: UIColor.black.withAlphaComponent(0.07),
-            iconButtonFill: UIColor.black.withAlphaComponent(0.07),
+            primaryText: UIColor.black.withAlphaComponent(0.90),
+            secondaryText: UIColor.black.withAlphaComponent(solid ? 0.66 : 0.54),
+            tertiaryText: UIColor.black.withAlphaComponent(solid ? 0.48 : 0.36),
+            cardFill: solid ? .white : UIColor.white.withAlphaComponent(0.78),
+            cardBorder: UIColor.black.withAlphaComponent(solid ? 0.12 : 0.06),
+            separator: UIColor.black.withAlphaComponent(solid ? 0.14 : 0.08),
+            iconButtonFill: UIColor.black.withAlphaComponent(solid ? 0.12 : 0.07),
             segmentSelectedFill: .white,
-            accentFill: UIColor.systemBlue.withAlphaComponent(0.14),
+            accentFill: UIColor.systemBlue.withAlphaComponent(solid ? 0.20 : 0.14),
             accentForeground: .systemBlue
         )
     }
@@ -91,6 +92,13 @@ final class DrawerIconButton: UIButton {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // Apple HIG minimum 44x44 pt hit target while keeping the crisp 26 pt visual capsule.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let padX = max(0, (44 - bounds.width) * 0.5)
+        let padY = max(0, (44 - bounds.height) * 0.5)
+        return bounds.insetBy(dx: -padX, dy: -padY).contains(point)
     }
 
     func apply(palette: DrawerPalette) {
@@ -129,6 +137,13 @@ final class DrawerGroupedCard: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // Apple HIG minimum 44x44 pt hit target while keeping the crisp 26 pt visual capsule.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let padX = max(0, (44 - bounds.width) * 0.5)
+        let padY = max(0, (44 - bounds.height) * 0.5)
+        return bounds.insetBy(dx: -padX, dy: -padY).contains(point)
     }
 
     func addRow(_ view: UIView, leadingSeparatorInset: CGFloat = DrawerMetrics.separatorInset) {
@@ -193,6 +208,13 @@ final class DrawerSectionHeader: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // Apple HIG minimum 44x44 pt hit target while keeping the crisp 26 pt visual capsule.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let padX = max(0, (44 - bounds.width) * 0.5)
+        let padY = max(0, (44 - bounds.height) * 0.5)
+        return bounds.insetBy(dx: -padX, dy: -padY).contains(point)
     }
 
     func apply(palette: DrawerPalette) {

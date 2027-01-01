@@ -23,29 +23,27 @@ struct HomeView: View {
             List {
                 // Minimal Hero
                 Section {
-                    VStack(spacing: 14) {
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(
-                                    LinearGradient(
-                                        colors: [Color(white: 0.22), Color(white: 0.10)],
-                                        startPoint: .top,
-                                        endPoint: .bottom
-                                    )
-                                )
-                                .frame(width: 68, height: 68)
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                        .stroke(Color.white.opacity(0.12), lineWidth: 1)
-                                )
-                            Image(systemName: "keyboard")
-                                .font(.system(size: 28, weight: .regular))
-                                .foregroundStyle(.white)
+                    VStack(spacing: 16) {
+                        Group {
+                            #if canImport(UIKit)
+                            if let icon = Bundle.main.icon {
+                                Image(uiImage: icon)
+                                    .resizable()
+                                    .scaledToFit()
+                            } else {
+                                heroFallbackIcon
+                            }
+                            #else
+                            heroFallbackIcon
+                            #endif
                         }
+                        .frame(width: 76, height: 76)
+                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .shadow(color: .black.opacity(0.18), radius: 12, x: 0, y: 6)
 
-                        VStack(spacing: 4) {
+                        VStack(spacing: 5) {
                             Text("nativekey")
-                                .font(.title2.weight(.bold))
+                                .font(.title.weight(.bold))
                             Text("Offline Liquid Glass keyboard for iPhone & iPad")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -59,22 +57,24 @@ struct HomeView: View {
                                 viewModel.openLiveTest()
                             } label: {
                                 Label("Try Live Keyboard", systemImage: "text.cursor")
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.body.weight(.semibold))
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
+                                    .padding(.vertical, 5)
                             }
                             .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
                             .controlSize(.large)
                         } else {
                             Button {
                                 openSystemSettings()
                             } label: {
                                 Label("Open Settings", systemImage: "gearshape")
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.body.weight(.semibold))
                                     .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 4)
+                                    .padding(.vertical, 5)
                             }
                             .buttonStyle(.borderedProminent)
+                            .buttonBorderShape(.capsule)
                             .controlSize(.large)
                         }
                     }
@@ -173,6 +173,19 @@ struct HomeView: View {
         }
     }
 
+    private var heroFallbackIcon: some View {
+        ZStack {
+            LinearGradient(
+                colors: [Color(white: 0.22), Color(white: 0.10)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            Image(systemName: "keyboard")
+                .font(.system(size: 30, weight: .regular))
+                .foregroundStyle(.white)
+        }
+    }
+
     private var statusBadge: some View {
         HStack(spacing: 6) {
             Circle()
@@ -234,13 +247,14 @@ private struct SetupStepRow: View {
                     Image(systemName: "checkmark")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.green))
+                        .contentTransition(.symbolEffect(.replace))
                 } else {
                     Text(number)
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
-                        .frame(width: 22, height: 22)
+                        .frame(width: 24, height: 24)
                         .background(Circle().fill(Color.accentColor))
                 }
             }
@@ -257,3 +271,15 @@ private struct SetupStepRow: View {
         .padding(.vertical, 2)
     }
 }
+
+#if canImport(UIKit)
+private extension Bundle {
+    var icon: UIImage? {
+        guard let icons = object(forInfoDictionaryKey: "CFBundleIcons") as? [String: Any],
+              let primary = icons["CFBundlePrimaryIcon"] as? [String: Any],
+              let files = primary["CFBundleIconFiles"] as? [String],
+              let last = files.last else { return nil }
+        return UIImage(named: last)
+    }
+}
+#endif

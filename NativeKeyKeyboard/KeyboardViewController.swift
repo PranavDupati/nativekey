@@ -3017,7 +3017,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
 
         if let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let saved = clipboardStore.add(text, sourceNote: "Clipboard")
+            let saved = clipboardStore.add(text, sourceNote: silent ? "ClipboardAuto" : "Clipboard")
             clipboardStatusMessage = silent ? nil : (saved
                 ? "Saved current clipboard locally."
                 : "Clip may be too large, or unpin a clip first.")
