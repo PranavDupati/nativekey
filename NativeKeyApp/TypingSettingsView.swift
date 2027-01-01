@@ -31,9 +31,9 @@ struct TypingSettingsView: View {
                     Text("Autocorrect Intensity")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("This app and the keyboard store settings separately, so changes here don't reach the keyboard. To change the keyboard, tap ⚙️ or hold 123 inside nativekey.")
+                        Text("Applies to the Try preview only. Hold the top bar or 123 inside nativekey for live changes.")
                     } else {
-                        Text("Runs 100% offline using SymSpell (25,000-word dictionary). Tap Backspace right after a correction to revert it.")
+                        Text("Offline SymSpell 25k. Tap Backspace right after a correction to revert.")
                     }
                 }
 

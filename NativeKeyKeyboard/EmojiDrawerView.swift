@@ -70,6 +70,7 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
         header.addSubview(deleteButton)
 
         collectionView.backgroundColor = .clear
+        collectionView.showsVerticalScrollIndicator = false
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(EmojiCell.self, forCellWithReuseIdentifier: EmojiCell.reuseID)

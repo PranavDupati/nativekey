@@ -151,6 +151,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
 
         headerLabel.textColor = palette.primaryText
         clearButton.apply(palette: palette)
+        clearButton.isHidden = items.isEmpty
         closeButton.apply(palette: palette)
         captureButton.configuration?.background.backgroundColor = palette.accentFill
         captureButton.configuration?.baseForegroundColor = palette.accentForeground
@@ -175,8 +176,8 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         }
 
         emptyLabel.text = hasFullAccess
-            ? "No clips saved yet.\nCopy text anywhere, then tap “Save Copied”."
-            : "Clipboard access needs Full Access enabled\nin Settings → General → Keyboard → Keyboards → nativekey."
+            ? "No clips yet"
+            : "Enable Full Access in Settings"
         emptyLabel.textColor = palette.secondaryText
         emptyLabel.isHidden = !items.isEmpty
         tableView.isHidden = items.isEmpty

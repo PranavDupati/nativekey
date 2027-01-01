@@ -21,20 +21,14 @@ struct TopBarCustomizerView: View {
                     }
                     .disabled(!viewModel.settings.showTopBar)
                     .opacity(viewModel.settings.showTopBar ? 1.0 : 0.45)
-                    Text(viewModel.settings.topBarMode.description)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     Toggle("Bubbled Side Buttons", isOn: $viewModel.settings.bubbleTopBarActions)
                         .disabled(!viewModel.settings.showTopBar)
                         .opacity(viewModel.settings.showTopBar ? 1.0 : 0.45)
-                    Text("Wraps pinned top-bar shortcuts in circular frosted glass bubbles (inspired by Function Keyboard by Jake Mor).")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 } header: {
                     Text("Top Bar Style")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("Free Personal Team builds isolate this app from the keyboard extension, so these controls only update the Try tab preview. To customize Show Top Bar, Style, Bubbled Side Buttons & Shortcuts live on the keyboard, tap ⚙️ or long-press the top bar / 123 inside nativekey.")
+                        Text("Applies to the Try preview only. Hold the top bar or 123 inside nativekey for live changes.")
                     }
                 }
 
@@ -46,9 +40,7 @@ struct TopBarCustomizerView: View {
                         viewModel.settings.leftPinnedActions.move(fromOffsets: source, toOffset: destination)
                     }
                 } header: {
-                    Text("Left Side Shortcuts")
-                } footer: {
-                    Text("Up to 2 shortcuts appear on the left side in Hybrid mode.")
+                    Text("Left Side")
                 }
 
                 Section {
@@ -59,9 +51,7 @@ struct TopBarCustomizerView: View {
                         viewModel.settings.rightPinnedActions.move(fromOffsets: source, toOffset: destination)
                     }
                 } header: {
-                    Text("Right Side Shortcuts")
-                } footer: {
-                    Text("Up to 2 shortcuts appear on the right side in Hybrid mode. In Shortcuts mode, both sides combine across the bar.")
+                    Text("Right Side")
                 }
 
                 if !unpinnedActions.isEmpty {

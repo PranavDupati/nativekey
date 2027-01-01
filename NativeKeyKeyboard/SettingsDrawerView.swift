@@ -46,7 +46,6 @@ final class SettingsDrawerView: UIView {
     private let autocorrectHeader = DrawerSectionHeader(title: "Autocorrect")
     private let autocorrectCard = DrawerGroupedCard()
     private let intensityControl = UISegmentedControl(items: AutocorrectIntensity.allCases.map(\.title))
-    private let intensityDescription = UILabel()
     private let behaviorHeader = DrawerSectionHeader(title: "Typing & Feel")
     private let behaviorCard = DrawerGroupedCard()
     private let autoCapSwitch = UISwitch()
@@ -64,7 +63,7 @@ final class SettingsDrawerView: UIView {
     private let showTopBarSwitch = UISwitch()
     private let topBarModeControl = UISegmentedControl(items: ["Predictions", "Shortcuts", "Hybrid"])
     private let bubbleBarSwitch = UISwitch()
-    private let shortcutsHeader = DrawerSectionHeader(title: "Shortcuts", hint: "Hold top bar or 123")
+    private let shortcutsHeader = DrawerSectionHeader(title: "Shortcuts")
     private let shortcutsCard = DrawerGroupedCard()
     private var topBarModeRowContainer: UIView?
     private var bubbleBarRowView: UIView?
@@ -164,28 +163,16 @@ final class SettingsDrawerView: UIView {
             guard let self else { return }
             let all = AutocorrectIntensity.allCases
             let idx = max(0, min(all.count - 1, self.intensityControl.selectedSegmentIndex))
-            let selected = all[idx]
-            self.intensityDescription.text = selected.description
-            self.delegate?.settingsDrawerDidChangeAutocorrectIntensity(selected)
+            self.delegate?.settingsDrawerDidChangeAutocorrectIntensity(all[idx])
         }, for: .valueChanged)
         intensityContainer.addSubview(intensityControl)
-
-        intensityDescription.font = .systemFont(ofSize: 11, weight: .regular)
-        intensityDescription.numberOfLines = 1
-        intensityDescription.lineBreakMode = .byTruncatingTail
-        intensityDescription.translatesAutoresizingMaskIntoConstraints = false
-        intensityContainer.addSubview(intensityDescription)
 
         NSLayoutConstraint.activate([
             intensityControl.topAnchor.constraint(equalTo: intensityContainer.topAnchor, constant: 8),
             intensityControl.leadingAnchor.constraint(equalTo: intensityContainer.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
             intensityControl.trailingAnchor.constraint(equalTo: intensityContainer.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
             intensityControl.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight),
-
-            intensityDescription.topAnchor.constraint(equalTo: intensityControl.bottomAnchor, constant: 5),
-            intensityDescription.leadingAnchor.constraint(equalTo: intensityContainer.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
-            intensityDescription.trailingAnchor.constraint(equalTo: intensityContainer.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
-            intensityDescription.bottomAnchor.constraint(equalTo: intensityContainer.bottomAnchor, constant: -8)
+            intensityControl.bottomAnchor.constraint(equalTo: intensityContainer.bottomAnchor, constant: -8)
         ])
         autocorrectCard.addRow(intensityContainer)
 
@@ -360,7 +347,6 @@ final class SettingsDrawerView: UIView {
         styleCard.apply(palette: palette)
         shortcutsHeader.apply(palette: palette)
         shortcutsCard.apply(palette: palette)
-        intensityDescription.textColor = palette.secondaryText
 
         for label in primaryLabels {
             label.textColor = palette.primaryText
@@ -374,7 +360,6 @@ final class SettingsDrawerView: UIView {
         if let idx = AutocorrectIntensity.allCases.firstIndex(of: intensity) {
             intensityControl.selectedSegmentIndex = idx
         }
-        intensityDescription.text = intensity.description
 
         if let modeIdx = TopBarDisplayMode.allCases.firstIndex(of: settings.topBarMode) {
             topBarModeControl.selectedSegmentIndex = modeIdx
