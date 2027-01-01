@@ -81,7 +81,6 @@ final class KeyboardTopBarView: UIView {
         bubbleActions: Bool = false,
         showSettingsInPredictions: Bool = false,
         isDark: Bool,
-        clipboardCount: Int,
         canUndo: Bool,
         canRedo: Bool,
         isClipboardActive: Bool,

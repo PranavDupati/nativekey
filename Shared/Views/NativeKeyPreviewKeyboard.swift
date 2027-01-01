@@ -335,6 +335,7 @@ public struct NativeKeyPreviewKeyboard: View {
                 ? KeyboardLayoutData.iPadRows(
                     for: currentPage,
                     shiftState: shiftState,
+                    showCommaAndPeriod: settings.showCommaAndPeriod,
                     returnLabel: "Search",
                     returnSystemImage: returnKeySymbol
                 )

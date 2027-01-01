@@ -11,7 +11,7 @@ struct NativeKeyRegressionChecks {
             for shift in [ShiftState.lowercase, .shifted, .capsLocked] {
                 for punctuation in [false, true] {
                     let compact = KeyboardLayoutData.rows(for: page, shiftState: shift, showCommaAndPeriod: punctuation)
-                    let pad = KeyboardLayoutData.iPadRows(for: page, shiftState: shift)
+                    let pad = KeyboardLayoutData.iPadRows(for: page, shiftState: shift, showCommaAndPeriod: punctuation)
                     for rows in [compact, pad] {
                         let keys = rows.flatMap { $0 }
                         precondition(rows.count == 4 && Set(keys.map(\.id)).count == keys.count)

@@ -32,6 +32,7 @@ struct ClipboardHistoryView: View {
                         }
                         .disabled(newSnippet.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                    .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
 
                     #if canImport(UIKit)
                     Button {

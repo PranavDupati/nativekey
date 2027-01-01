@@ -178,6 +178,7 @@ public enum KeyboardLayoutData {
     public static func iPadRows(
         for page: KeyboardPage,
         shiftState: ShiftState,
+        showCommaAndPeriod: Bool,
         returnLabel: String = "Search",
         returnSystemImage: String? = "magnifyingglass"
     ) -> [[KeySpec]] {
@@ -206,8 +207,10 @@ public enum KeyboardLayoutData {
                 KeySpec(id: "shift-l", kind: .shift, label: "", systemImage: shiftIcon, widthWeight: 1.0, isSecondary: true)
             ]
             r3.append(contentsOf: ["z", "x", "c", "v", "b", "n", "m"].map { charKey($0, upper: isUpper, includeFlick: true) })
-            r3.append(KeySpec(id: "comma-r3", kind: .comma, label: ",", flickLabel: "!", alternatives: longPressAlternatives[","] ?? []))
-            r3.append(KeySpec(id: "period-r3", kind: .period, label: ".", flickLabel: "?", alternatives: longPressAlternatives["."] ?? []))
+            if showCommaAndPeriod {
+                r3.append(KeySpec(id: "comma-r3", kind: .comma, label: ",", flickLabel: "!", alternatives: longPressAlternatives[","] ?? []))
+                r3.append(KeySpec(id: "period-r3", kind: .period, label: ".", flickLabel: "?", alternatives: longPressAlternatives["."] ?? []))
+            }
             r3.append(KeySpec(id: "shift-r", kind: .shift, label: "", systemImage: shiftIcon, widthWeight: 1.25, isSecondary: true))
 
             // Row 4: 123 + [space] + 123 + Dismiss. Comma and period are in row 3, as on Apple's iPad keyboard.
