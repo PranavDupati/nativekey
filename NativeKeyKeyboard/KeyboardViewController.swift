@@ -205,7 +205,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var builtFullPadLayout = false
     private var laidOutSize: CGSize = .zero
     private var heightWidth: CGFloat = 0
-    private var appliedDark: Bool?
     private let spellChecker = UITextChecker()
     private var lastRollover = (time: Date.distantPast, deleted: false)
 
@@ -369,11 +368,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             refreshSuggestions()
         }
         updateReturnKeyAppearance()
-        // Hosts such as Spotlight ask for a dark keyboard per field, whatever the system theme.
-        if appliedDark != isDarkTheme {
-            applyTheme()
-            refreshKeyColorsAndLabels()
-        }
         if shouldShowTopBar {
             refreshTopBar()
         }
@@ -571,7 +565,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .dark: return true
         case .light: return false
         case .system:
-            return traitCollection.userInterfaceStyle == .dark || textDocumentProxy.keyboardAppearance == .dark
+            // iOS sets this trait for fields that ask for a dark keyboard too. `keyboardAppearance` goes stale
+            // after Home and reopen, which drew white keys on a light keyboard.
+            return traitCollection.userInterfaceStyle == .dark
         }
     }
 
@@ -651,7 +647,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func applyTheme() {
         let dark = isDarkTheme
-        appliedDark = dark
         view.overrideUserInterfaceStyle = dark ? .dark : .light
         floatingDragPill.backgroundColor = UIColor.label.withAlphaComponent(0.32)
         inputModeButton.tintColor = dark ? .white : .black
@@ -836,7 +831,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         guard shiftState != newState else { return }
         shiftState = newState
         guard currentPage == .letters else { return }
-        let dark = isDarkTheme // Asks the host, so once rather than per key.
+        let dark = isDarkTheme
         for keyView in keyViews {
             keyView.updateForShiftState(shiftState, isDark: dark)
         }
@@ -2218,7 +2213,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             isFloating: isFloatingPadMode,
             bubbleActions: settings.bubbleTopBarActions,
             showSettingsInPredictions: drawerMode == .settings,
-            isDark: appliedDark ?? isDarkTheme,
+            isDark: isDarkTheme,
             canUndo: historyTracker.canUndo,
             canRedo: historyTracker.canRedo,
             isClipboardActive: drawerMode == .clipboard,
