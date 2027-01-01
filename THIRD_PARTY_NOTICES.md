@@ -2,11 +2,22 @@
 
 nativekey is 100% free and offline, built with respect for open-source work:
 
-## SymSpell (English Frequency Dictionary & Symmetric Delete Algorithm)
+## Neural Swipe Typing (`youcoded/swipe-typing` / OpenSwipe)
+- **Author**: Destin Moss via youcoded.ai (2026)
+- **Repositories**:
+  - Model weights: https://huggingface.co/youcoded/swipe-typing (`swipe-model.bin`, 2.0 MB `float32`, SHA-256 `941272a7017229a73e07d1c0bd766757e739174db3a42fb622c26256b8c46110`)
+  - Engine reference: https://github.com/itsdestin/openswipe (`swipe_net.cpp`, `swipe_beam.cpp`, `swipe_layout.cpp`)
+- **License**: MIT License — see `Shared/Resources/Licenses/OPENSWIPE-NOTICE.md`
+- **Training data credit**: Real human swipes from FUTO's public [`swipe.futo.org`](https://huggingface.co/datasets/futo-org/swipe.futo.org) dataset (MIT License, Copyright (c) 2025 FUTO) — see `Shared/Resources/Licenses/FUTO-SWIPE-DATA-LICENSE.txt`.
+- **Implementation**: Pure-Swift + Apple Accelerate (`cblas_sgemm` / `vDSP`) port in `Shared/Services/NeuralSwipeEngine.swift` with collapsed-key trie CTC prefix beam search and 150k bigram reranking (`Shared/Services/BigramLanguageModel.swift`).
+
+## SymSpell (English Frequency & Bigram Dictionaries + Symmetric Delete)
 - **Author**: Wolf Garbe
 - **Repository**: https://github.com/wolfgarbe/SymSpell
-- **Asset used**: Top 25,000 entries of `SymSpell/frequency_dictionary_en_82_765.txt` bundled offline as `Shared/Resources/symspell_en_25k.txt`
-- **Algorithm**: Symmetric Delete spelling correction (`AutocorrectEngine.swift`), combined with QWERTY key-proximity Damerau-Levenshtein scoring.
+- **Assets used**:
+  - Top 25,000 entries of `SymSpell/frequency_dictionary_en_82_765.txt` bundled offline as `Shared/Resources/symspell_en_25k.txt`
+  - Top 150,000 entries of `SymSpell/frequency_bigramdictionary_en_243_342.txt` packed offline as `Shared/Resources/bigrams_en.bin` (`1.14 MB` sorted hash table)
+- **Algorithm**: Symmetric Delete candidate generation (`AutocorrectEngine.swift`) + noisy-channel bigram + Apple `UITextChecker` + LatinIME Gaussian spatial touch-likelihood scoring (`ContextAutocorrectEngine.swift`).
 - **License**: MIT License
 
 ```text

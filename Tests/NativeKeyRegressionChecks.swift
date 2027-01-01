@@ -67,6 +67,59 @@ struct NativeKeyRegressionChecks {
         let defaultSideSettings = try JSONDecoder().decode(KeyboardSettings.self, from: Data("{}".utf8))
         precondition(defaultSideSettings.leftSpaceSideKey == .comma && defaultSideSettings.rightSpaceSideKey == .period)
 
+        // Verify 150k Bigram language model + ContextAutocorrectEngine + NeuralSwipeEngine load & decode accurately.
+        let bgm = BigramLanguageModel.shared
+        precondition(bgm.loadedBigramCount >= 100_000, "bigrams loaded: \(bgm.loadedBigramCount)")
+        precondition(bgm.normalizedScore(previousWord: "in", word: "the") > 0.8)
+        precondition(bgm.normalizedScore(previousWord: "want", word: "to") > 0.5)
+        precondition(bgm.normalizedScore(previousWord: "zzzz", word: "qqqq") == 0.0)
+
+        let ctxEngine = ContextAutocorrectEngine.shared
+        precondition(ctxEngine.correction(for: "teh", previousWord: "in") == "the")
+        precondition(ctxEngine.correction(for: "ill", previousWord: "feel") == nil)
+        precondition(ctxEngine.correction(for: "ill", previousWord: "tomorrow") == "I'll")
+
+        let neural = NeuralSwipeEngine.shared
+        precondition(neural.isReady, "NeuralSwipeEngine failed to load swipe-model.bin")
+        // Build standard 3-row QWERTY key frames (400x160 letter area) and test realistic synthetic swipes.
+        var qwertyFrames: [Character: CGRect] = [:]
+        let rowChars: [[Character]] = [
+            Array("qwertyuiop"),
+            Array("asdfghjkl"),
+            Array("zxcvbnm")
+        ]
+        for (ri, chars) in rowChars.enumerated() {
+            let offsetX: CGFloat = ri == 1 ? 20 : (ri == 2 ? 60 : 0)
+            for (ci, ch) in chars.enumerated() {
+                qwertyFrames[ch] = CGRect(x: offsetX + CGFloat(ci) * 40, y: CGFloat(ri) * 52, width: 38, height: 48)
+            }
+        }
+        func makeSwipe(_ word: String) -> [NeuralSwipeEngine.TouchSample] {
+            var pts: [NeuralSwipeEngine.TouchSample] = []
+            let letters = Array(word)
+            var tMs: Double = 0
+            for i in 0..<(letters.count - 1) {
+                guard let a = qwertyFrames[letters[i]], let b = qwertyFrames[letters[i + 1]] else { continue }
+                let steps = 6
+                for s in 0..<steps {
+                    let frac = CGFloat(s) / CGFloat(steps)
+                    pts.append(.init(point: CGPoint(x: a.midX + (b.midX - a.midX) * frac, y: a.midY + (b.midY - a.midY) * frac), timeMs: tMs))
+                    tMs += 16
+                }
+            }
+            if let last = letters.last, let rect = qwertyFrames[last] {
+                pts.append(.init(point: CGPoint(x: rect.midX, y: rect.midY), timeMs: tMs))
+            }
+            return pts
+        }
+        for target in ["hello", "world", "quick", "morning", "tomorrow", "friends", "thanks", "keyboard"] {
+            let t0 = CFAbsoluteTimeGetCurrent()
+            let res = neural.decode(samples: makeSwipe(target), keyFrames: qwertyFrames, maxResults: 3)
+            let ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0
+            precondition(res.contains(target), "neural swipe failed for \(target): \(res)")
+            print("  neural swipe '\(target)' -> \(res) (\(String(format: "%.2f", ms)) ms)")
+        }
+
         let history = TextHistoryTracker()
         history.recordInsert("hello")
         history.recordReplacement(of: "hello", with: "help ")

@@ -96,6 +96,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let document: UUID?
         var lastPoint: CGPoint
         var points: [CGPoint]
+        var pointTimes: [Double]
         var mode: TouchMode = .pending
         var flickTriggered = false
         var backspaceRepeatFired = false
@@ -111,6 +112,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             self.startTime = CACurrentMediaTime()
             self.lastPoint = point
             self.points = [point]
+            self.pointTimes = [self.startTime * 1000.0]
             self.lastScrubX = point.x
         }
     }
@@ -207,6 +209,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var shadowDocumentID: UUID?
     private var shadowAfter: Int?
     private var keyCentersByChar: [Character: CGPoint] = [:]
+    private var keyFramesByChar: [Character: CGRect] = [:]
+    private var currentWordTaps: [ContextAutocorrectEngine.TouchTap] = []
     private var averageLetterKeyWidth: CGFloat = 34
     private var rowContainers: [UIView] = []
     private var builtRows: [[KeySpec]] = []
@@ -976,6 +980,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
 
         keyCentersByChar.removeAll(keepingCapacity: true)
+        keyFramesByChar.removeAll(keepingCapacity: true)
         var letterWidthSum: CGFloat = 0
         var letterCount: CGFloat = 0
 
@@ -1020,8 +1025,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 x += width + horizontalGap
 
                 if case .character(let ch) = keyView.spec.kind, ch.count == 1, let c = ch.lowercased().first {
-                    let center = keyView.convert(CGPoint(x: width / 2, y: rowHeight / 2), to: keysSurface)
-                    keyCentersByChar[c] = center
+                    let frameInSurface = keyView.convert(keyView.bounds, to: keysSurface)
+                    keyCentersByChar[c] = CGPoint(x: frameInSurface.midX, y: frameInSurface.midY)
+                    keyFramesByChar[c] = frameInSurface
                     letterWidthSum += width
                     letterCount += 1
                 }
@@ -1336,14 +1342,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 let samples = event?.coalescedTouches(for: touch) ?? [touch]
                 for sample in samples {
                     let sPt = sample.location(in: keysSurface)
+                    let sTime = sample.timestamp * 1000.0
                     if let lastSaved = session.points.last {
                         let sdx = sPt.x - lastSaved.x
                         let sdy = sPt.y - lastSaved.y
                         if sdx * sdx + sdy * sdy >= 2.25 {
                             session.points.append(sPt)
+                            session.pointTimes.append(sTime)
                         }
                     } else {
                         session.points.append(sPt)
+                        session.pointTimes.append(sTime)
                     }
                 }
             }
@@ -1554,7 +1563,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
         case .swipe:
+            let endTimeMs = CACurrentMediaTime() * 1000.0
             session.points.append(point)
+            session.pointTimes.append(endTimeMs)
             fadeOutSwipeTrail()
             let sdx = point.x - session.startPoint.x
             let sdy = point.y - session.startPoint.y
@@ -1573,7 +1584,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 }
             }
             // Never drop or mis-decode an accidental short glide during rapid tap typing.
-            if !(isLongEnough && finishSwipeGesture(points: session.points)) {
+            if !(isLongEnough && finishSwipeGesture(points: session.points, pointTimes: session.pointTimes)) {
                 commitTap(for: session)
             }
 
@@ -1583,7 +1594,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                hypot(point.x - session.startPoint.x, point.y - session.startPoint.y) >= averageLetterKeyWidth * 0.9,
                case .character(let a) = session.initialKey.spec.kind, case .character(let b) = session.currentKey.spec.kind,
                ["we", "as"].contains((a + b).lowercased()),
-               finishSwipeGesture(points: session.points + [point]) { break }
+               finishSwipeGesture(points: session.points + [point], pointTimes: session.pointTimes + [CACurrentMediaTime() * 1000.0]) { break }
             commitTap(for: session)
         }
     }
@@ -1641,6 +1652,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             typedOnPage = currentPage != .letters
             let before = shadowDocumentID == nil ? textDocumentProxy.documentContextBeforeInput ?? "" : shadowBefore
             let startsWord = before.last?.isLetter != true
+            if startsWord {
+                currentWordTaps.removeAll(keepingCapacity: true)
+            }
+            if text.count == 1, let ch = text.lowercased().first, ch.isLetter {
+                currentWordTaps.append(.init(char: ch, point: session.startPoint))
+            } else {
+                currentWordTaps.removeAll(keepingCapacity: true)
+            }
             insertKeyText(text)
             if startsWord { typedFromWordStart = true }
             typedWordDocument = cachedTraitsDocID ?? safeDocumentID(of: textDocumentProxy)
@@ -1649,16 +1668,20 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
         case .comma:
+            currentWordTaps.removeAll(keepingCapacity: true)
             insertPunctuation(",")
 
         case .period:
+            currentWordTaps.removeAll(keepingCapacity: true)
             insertPunctuation(".")
 
         case .space:
             handleSpaceTap()
+            currentWordTaps.removeAll(keepingCapacity: true)
             if typedOnPage, textDocumentProxy.keyboardType != .numbersAndPunctuation { showPage(.letters) }
 
         case .returnKey:
+            currentWordTaps.removeAll(keepingCapacity: true)
             insertKeyText("\n")
             updateAutoCapitalization()
 
@@ -1731,21 +1754,34 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
             return String(prefix[start...])
         }()
-        return engine.correction(for: word, intensity: intensity, previousWord: prevWord) { word in
-            // A capital in the middle of a sentence is a name.
-            if word.first?.isUppercase == true, let last = prefix.last, !".!?\n".contains(last) { return true }
-            if word.count <= 2 { return false }
-            if let cached = self.spellCheckCache[word] { return cached }
-            let range = NSRange(location: 0, length: word.utf16.count)
-            let valid = ["en_US", "en_GB"].contains { language in
-                self.spellChecker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
-            }
-            if self.spellCheckCache.count >= 512 {
-                self.spellCheckCache.removeAll(keepingCapacity: true)
-            }
-            self.spellCheckCache[word] = valid
-            return valid
-        }
+        return ContextAutocorrectEngine.shared.correction(
+            for: word,
+            previousWord: prevWord,
+            intensity: intensity,
+            touches: currentWordTaps,
+            keyCenters: keyCentersByChar,
+            keyWidth: averageLetterKeyWidth,
+            systemGuesses: {
+                guard word.count >= 2 else { return [] }
+                let range = NSRange(location: 0, length: word.utf16.count)
+                return self.spellChecker.guesses(forWordRange: range, in: word, language: "en_US") ?? []
+            }(),
+            isSystemValid: {
+                // A capital in the middle of a sentence is a name.
+                if word.first?.isUppercase == true, let last = prefix.last, !".!?\n".contains(last) { return true }
+                if word.count <= 2 { return false }
+                if let cached = self.spellCheckCache[word] { return cached }
+                let range = NSRange(location: 0, length: word.utf16.count)
+                let valid = ["en_US", "en_GB"].contains { language in
+                    self.spellChecker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
+                }
+                if self.spellCheckCache.count >= 512 {
+                    self.spellCheckCache.removeAll(keepingCapacity: true)
+                }
+                self.spellCheckCache[word] = valid
+                return valid
+            }()
+        )
     }
 
     /// Replaces the currently typed word with its autocorrection and appends `trailing`.
@@ -1819,20 +1855,53 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     @discardableResult
-    private func finishSwipeGesture(points: [CGPoint]) -> Bool {
+    private func finishSwipeGesture(points: [CGPoint], pointTimes: [Double] = []) -> Bool {
         let maxCount = useFullPadLayout ? 5 : 3
-        let decoded = SwipeTypingEngine.shared.decode(
-            path: points,
-            keyCenters: keyCentersByChar,
-            keyWidth: averageLetterKeyWidth,
-            maxResults: maxCount
-        )
-        guard !decoded.isEmpty else { return false }
-
-        // Insert leading space automatically when continuing after a word, correcting that word first.
         let docID = safeDocumentID(of: textDocumentProxy)
         let hostBefore = textDocumentProxy.documentContextBeforeInput
         let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (docID != nil && shadowDocumentID == docID ? shadowBefore : "")
+        let prevWord: String? = {
+            let trimmed = before.trimmingCharacters(in: .whitespaces)
+            guard let last = trimmed.last, last.isLetter || last == "'" || last == "’" else { return nil }
+            var start = trimmed.endIndex
+            while start > trimmed.startIndex {
+                let p = trimmed.index(before: start)
+                let ch = trimmed[p]
+                guard ch.isLetter || ch == "'" || ch == "’" else { break }
+                start = p
+            }
+            return String(trimmed[start...])
+        }()
+
+        // Primary decoder: MIT-licensed `youcoded/swipe-typing` neural Conv1D+BiGRU+Pointer model
+        // (trained on ~415k real FUTO human swipes) with 150k bigram context reranking.
+        var decoded: [String] = []
+        if NeuralSwipeEngine.shared.isReady, pointTimes.count == points.count, keyFramesByChar.count >= 26 {
+            var samples: [NeuralSwipeEngine.TouchSample] = []
+            samples.reserveCapacity(points.count)
+            for i in 0..<points.count {
+                samples.append(.init(point: points[i], timeMs: pointTimes[i]))
+            }
+            decoded = NeuralSwipeEngine.shared.decode(
+                samples: samples,
+                keyFrames: keyFramesByChar,
+                previousWord: prevWord,
+                maxResults: maxCount
+            )
+        }
+        // Fallback: geometric SHARK2 + DTW decoder if neural model is unavailable.
+        if decoded.isEmpty {
+            decoded = SwipeTypingEngine.shared.decode(
+                path: points,
+                keyCenters: keyCentersByChar,
+                keyWidth: averageLetterKeyWidth,
+                maxResults: maxCount
+            )
+        }
+        guard !decoded.isEmpty else { return false }
+        currentWordTaps.removeAll(keepingCapacity: true)
+
+        // Insert leading space automatically when continuing after a word, correcting that word first.
         let wantsSpace = needsSpaceBeforeWord(in: before)
         // Capitalise as if that space were already there, or a sentence swiped after "." starts small.
         if wantsSpace { updateAutoCapitalization(usingBefore: before + " ") }
@@ -1911,6 +1980,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         historyContext = nil
         suggestionContext = nil
         typedFromWordStart = false
+        currentWordTaps.removeAll(keepingCapacity: true)
         clearPendingEdits()
     }
 
@@ -2057,6 +2127,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func performBackspace() {
+        if !currentWordTaps.isEmpty { currentWordTaps.removeLast() }
         let pre = readEditSnapshot(updateShadow: false)
         if let auto = lastAutocorrect,
            let docID = historyContext?.document ?? shadowDocumentID,
