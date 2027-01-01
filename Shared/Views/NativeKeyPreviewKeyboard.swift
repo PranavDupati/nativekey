@@ -268,6 +268,7 @@ public struct NativeKeyPreviewKeyboard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .disabled(word.isEmpty)
             }
         }
     }

@@ -40,7 +40,6 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
     private var items: [ClipboardItem] = []
     private var isDarkTheme: Bool = true
     private var hasFullAccess: Bool = false
-    private var hasLoadedOnce: Bool = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -112,10 +111,11 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
             closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
             closeButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
-            clearButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
+            // Away from Close: one missed tap must not wipe the history.
+            clearButton.leadingAnchor.constraint(equalTo: headerLabel.trailingAnchor, constant: 12),
             clearButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
-            captureButton.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -8),
+            captureButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8),
             captureButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
             captureButton.heightAnchor.constraint(equalToConstant: DrawerMetrics.iconButtonSize),
 
@@ -136,8 +136,6 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
     }
 
     func update(items: [ClipboardItem], isDark: Bool, hasFullAccess: Bool, statusMessage: String?) {
-        let needsReload = !hasLoadedOnce || items != self.items || isDark != self.isDarkTheme
-        hasLoadedOnce = true
         self.items = items
         self.isDarkTheme = isDark
         self.hasFullAccess = hasFullAccess
@@ -167,9 +165,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         emptyLabel.textColor = palette.secondaryText
         emptyLabel.isHidden = !items.isEmpty
         tableView.isHidden = items.isEmpty
-        if needsReload {
-            tableView.reloadData()
-        }
+        tableView.reloadData()
     }
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {

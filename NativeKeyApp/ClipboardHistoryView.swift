@@ -47,12 +47,16 @@ struct ClipboardHistoryView: View {
                 }
 
                 Section {
-                    Toggle("Auto-capture when keyboard opens", isOn: $viewModel.settings.autoCaptureClipboard)
+                    if SharedStore.shared.isUsingAppGroup {
+                        Toggle("Auto-capture when keyboard opens", isOn: $viewModel.settings.autoCaptureClipboard)
+                    }
                     Stepper("Max items: \(viewModel.settings.maxClipboardItems)", value: $viewModel.settings.maxClipboardItems, in: 5...200, step: 5)
                 } header: {
                     Text("Clipboard Preferences")
                 } footer: {
-                    Text("Auto-capture is off by default so iOS doesn't show a paste permission banner every time you open the keyboard. Everything is stored locally on-device.")
+                    Text(SharedStore.shared.isUsingAppGroup
+                        ? "Auto-capture is off by default so iOS doesn't show a paste permission banner every time you open the keyboard. Everything is stored locally on-device."
+                        : "Clips saved here stay in this app. The keyboard keeps its own clip history on-device.")
                 }
 
                 Section("Saved Clips (\(clipboardStore.items.count))") {

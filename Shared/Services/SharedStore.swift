@@ -11,7 +11,8 @@ public final class SharedStore: @unchecked Sendable {
     private let settingsKey = "nativekey.settings.v1"
     private let clipboardKey = "nativekey.clipboard.v1"
     private let learnedWordsKey = "nativekey.learnedWords.v1"
-    private let maxLearnedWords = 200
+    // shortcut: past the cap, words that sort last are dropped; store insertion order if anyone reaches it
+    private let maxLearnedWords = 2000
 
     public let userDefaults: UserDefaults
     public let isUsingAppGroup: Bool

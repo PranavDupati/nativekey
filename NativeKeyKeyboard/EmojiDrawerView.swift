@@ -16,6 +16,8 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
     private let collectionView: UICollectionView
     private var selectedCategoryIndex = 0
     private var isDarkTheme = true
+    private var deleteTask: Task<Void, Never>?
+    private var deleteRepeated = false
 
     private var currentEmojis: [String] {
         EmojiCatalog.categories[selectedCategoryIndex].emojis
@@ -58,8 +60,12 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
 
         deleteButton.setImage(UIImage(systemName: "delete.left"), for: .normal)
         deleteButton.translatesAutoresizingMaskIntoConstraints = false
+        deleteButton.accessibilityLabel = "Delete"
+        deleteButton.addAction(UIAction { [weak self] _ in self?.startDeleteRepeat() }, for: .touchDown)
         deleteButton.addAction(UIAction { [weak self] _ in
-            self?.delegate?.emojiDrawerDidTapBackspace()
+            guard let self else { return }
+            self.deleteTask?.cancel()
+            if !self.deleteRepeated { self.delegate?.emojiDrawerDidTapBackspace() }
         }, for: .touchUpInside)
         header.addSubview(deleteButton)
 
@@ -97,6 +103,23 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
         rebuildCategories()
     }
 
+    private func startDeleteRepeat() {
+        deleteTask?.cancel()
+        deleteRepeated = false
+        deleteTask = Task { @MainActor [weak self] in
+            var delay = 440
+            while true {
+                try? await Task.sleep(for: .milliseconds(delay))
+                // `isTracking` ends the loop on lift or cancel; the rest covers a drawer that closed meanwhile.
+                guard !Task.isCancelled, let self, self.deleteButton.isTracking,
+                      !self.isHidden, self.window != nil else { return }
+                self.deleteRepeated = true
+                self.delegate?.emojiDrawerDidTapBackspace()
+                delay = 80
+            }
+        }
+    }
+
     func applyTheme(isDark: Bool) {
         self.isDarkTheme = isDark
         let palette = DrawerPalette.resolve(isDark: isDark)
@@ -129,6 +152,8 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
                     : UIColor.black.withAlphaComponent(0.5)
             }
             button.configuration = config
+            button.accessibilityLabel = category.title
+            button.accessibilityTraits = idx == selectedCategoryIndex ? [.button, .selected] : .button
             button.addAction(UIAction { [weak self] _ in
                 self?.selectedCategoryIndex = idx
                 self?.rebuildCategories()

@@ -324,6 +324,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         super.viewDidLayoutSubviews()
         if inputModeButton.isHidden == needsInputModeSwitchKey {
             inputModeButton.isHidden = !needsInputModeSwitchKey
+            if !settings.showTopBar { applyHeightConstraint() }
         }
         if isFloatingPadMode {
             let maxOffset = max(0, (view.bounds.width - 332) / 2 - 12)
@@ -628,7 +629,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private var shouldShowTopBar: Bool {
-        settings.showTopBar || drawerMode != .none
+        // The bar holds the only globe key, so it stays where iOS provides none (home-button iPhones).
+        settings.showTopBar || drawerMode != .none || !inputModeButton.isHidden
     }
 
     private func applyHeightConstraint() {
@@ -2485,7 +2487,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 return
             }
             if let text = UIPasteboard.general.string, !text.isEmpty {
-                clipboardStore.add(text, sourceNote: "Pasted")
                 insertText(text)
                 refreshSuggestions()
                 refreshTopBar()
@@ -2590,13 +2591,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidSetShortcutPlacement(_ action: TopBarAction, placement: ShortcutPlacement) {
         settings.leftPinnedActions.removeAll { $0 == action }
         settings.rightPinnedActions.removeAll { $0 == action }
+        // Hybrid shows only this many per side, so a new pin replaces the oldest visible one.
+        let visible = settings.topBarMode == .hybrid ? (isFloatingPadMode ? 1 : 2) : Int.max
+        func pin(_ list: inout [TopBarAction]) {
+            if list.count >= visible { list.removeFirst() }
+            list.insert(action, at: min(visible - 1, list.count))
+        }
         switch placement {
-        case .off:
-            break
-        case .left:
-            settings.leftPinnedActions.append(action)
-        case .right:
-            settings.rightPinnedActions.append(action)
+        case .off: break
+        case .left: pin(&settings.leftPinnedActions)
+        case .right: pin(&settings.rightPinnedActions)
         }
         SharedStore.shared.saveSettings(settings)
         settingsDrawer.update(settings: settings, isDark: isDarkTheme)

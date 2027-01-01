@@ -22,6 +22,8 @@ struct LiveTestView: View {
                             .textFieldStyle(.roundedBorder)
                             .lineLimit(3...6)
                             .focused($isRealFieldFocused)
+                            .contentShape(Rectangle())
+                            .onTapGesture { isRealFieldFocused = true } // The empty lines below the text ignore taps.
 
                         Text("After enabling nativekey in Settings → General → Keyboard → Keyboards, tap the 🌐 globe key on the bottom-left to type with the live extension.")
                             .font(.caption)
@@ -84,7 +86,8 @@ struct LiveTestView: View {
                         text: $viewModel.playgroundText,
                         settings: $viewModel.settings,
                         clipboardStore: viewModel.clipboardStore,
-                        showBackdropIcons: true
+                        showBackdropIcons: true,
+                        isIPadLayout: UIDevice.current.userInterfaceIdiom == .pad
                     )
                 }
             }

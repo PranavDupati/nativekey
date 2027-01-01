@@ -10,7 +10,7 @@ struct SetupPrivacyView: View {
                 Section("Enable nativekey on iPhone & iPad") {
                     StepRow(number: "1", title: "Open Settings", detail: "Go to Settings → General → Keyboard → Keyboards.")
                     StepRow(number: "2", title: "Add nativekey", detail: "Tap “Add New Keyboard…” and select nativekey.")
-                    StepRow(number: "3", title: "Optional: Allow Full Access", detail: "Required ONLY if you want to read the iOS system clipboard (for Paste & Save Copied). Typing works 100% offline without it.")
+                    StepRow(number: "3", title: "Optional: Allow Full Access", detail: "Needed for haptic feedback and for reading the iOS system clipboard (Paste & Save Copied). Typing works 100% offline without it.")
                     StepRow(number: "4", title: "Switch with 🌐", detail: "Hold or tap the globe icon in any app to switch to nativekey.")
                 }
 
@@ -56,7 +56,7 @@ struct SetupPrivacyView: View {
                 }
 
                 Section {
-                    Text("This resets settings and removes clips in the app’s current storage. Clips stored separately by the keyboard remain there.")
+                    Text("This resets settings and removes clips in the app’s current storage. Clips and learned words stored separately by the keyboard remain there.")
                     Button("Reset App Settings and Clear Clips", role: .destructive) {
                         SharedStore.shared.clearAllData()
                         viewModel.settings = .default

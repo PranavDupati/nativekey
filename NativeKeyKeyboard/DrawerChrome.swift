@@ -229,6 +229,8 @@ enum DrawerStyle {
 
         toggle.transform = CGAffineTransform(scaleX: 0.78, y: 0.78)
         toggle.translatesAutoresizingMaskIntoConstraints = false
+        toggle.accessibilityLabel = title
+        label.isAccessibilityElement = false // The switch already speaks it.
         toggle.addAction(UIAction { _ in onChange() }, for: .valueChanged)
         row.addSubview(toggle)
 

@@ -32,7 +32,7 @@ struct TypingSettingsView: View {
                     Text("Autocorrect Intensity")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("Note: On a free Personal Team without an App Group entitlement, iOS isolates this app's storage from the keyboard extension. Once built with an App Group (paid developer account / TestFlight), changes sync instantly to the keyboard.")
+                        Text("This app and the keyboard store settings separately, so changes here don't reach the keyboard. To change the keyboard, tap ⚙️ or hold 123 inside nativekey.")
                     } else {
                         Text("Runs 100% offline using SymSpell (25,000-word dictionary). Tap Backspace right after a correction to revert it.")
                     }
