@@ -1372,9 +1372,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 continue
             }
 
-            // Record full coalesced 240 Hz ProMotion samples while moving on letters so SHARK2
-            // receives silky, corner-accurate swipe curves even during rapid drags.
-            if currentPage == .letters, case .character(let initCh) = session.initialKey.spec.kind, initCh.first?.isLetter == true {
+            // Record coalesced 240 Hz ProMotion samples only while swipe is still eligible (never once flick is invoked).
+            if session.mode != .flick, !session.flickTriggered,
+               currentPage == .letters, case .character(let initCh) = session.initialKey.spec.kind, initCh.first?.isLetter == true {
                 let samples = event?.coalescedTouches(for: touch) ?? [touch]
                 for sample in samples {
                     let sPt = sample.location(in: keysSurface)
@@ -1398,9 +1398,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 continue
             }
 
-            // SWIPE TYPING takes priority whenever the finger travels decisively across keys —
-            // including promoting out of `.flick` so vertical swipes like Q→A→S NEVER insert digits,
-            // while raising the threshold so fast thumb glides during 60–90 WPM typing never drop letters.
+            // Mutually exclusive flick vs. swipe state machine:
+            // - Once a down-flick is invoked, swipe typing is COMPLETELY disabled for that touch.
+            // - Once swipe typing starts, key flicks are completely disabled for that touch.
             let rowHeight = max(36.0, session.initialKey.bounds.height)
             let swipeStartThreshold = max(34.0, averageLetterKeyWidth * 0.98)
             let flickMaxLateral = max(13.0, averageLetterKeyWidth * 0.36)
@@ -1408,18 +1408,32 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let hoveredKey = nearestKey(to: point)
             let crossedOtherKey = (hoveredKey != nil && hoveredKey !== session.initialKey)
 
-            if currentPage == .letters, case .character(let initCh) = session.initialKey.spec.kind, initCh.first?.isLetter == true {
+            if session.mode == .flick {
+                if dy <= 15 {
+                    // Sliding back up cancels the flick cleanly back to pending (releases as the letter).
+                    session.mode = .pending
+                    session.flickTriggered = false
+                    session.initialKey.setFlickProgress(0)
+                } else {
+                    let progress = max(0, min(1, (dy - 10) / 18.0))
+                    session.initialKey.setFlickProgress(progress)
+                    if dy > 22 && !session.flickTriggered {
+                        session.flickTriggered = true
+                        triggerHaptic(scale: 1.20)
+                    }
+                }
+                continue
+            }
+
+            if session.mode == .pending, !session.flickTriggered,
+               currentPage == .letters, case .character(let initCh) = session.initialKey.spec.kind, initCh.first?.isLetter == true {
                 let elapsed = CACurrentMediaTime() - session.startTime
-                let movedLaterally = abs(dx) > flickMaxLateral
-                let droppedPastRow = dy > flickMaxDrop
                 // Fast thumb tap-lifts (< 130 ms, < 1.55× key width) stay taps instead of hijacking into `.swipe`.
                 let fastTapGlide = elapsed < 0.13 && totalDist < max(56.0, averageLetterKeyWidth * 1.55)
-                let shouldPromoteFromFlick = (session.mode == .flick) && !fastTapGlide &&
-                    (movedLaterally || droppedPastRow || totalDist > swipeStartThreshold * 1.10)
-                let shouldStartSwipe = (session.mode == .pending) && !fastTapGlide &&
-                    ((totalDist > swipeStartThreshold && crossedOtherKey) || !settings.enableKeyFlicks && totalDist > 30 && crossedOtherKey)
+                let shouldStartSwipe = !fastTapGlide &&
+                    ((totalDist > swipeStartThreshold && crossedOtherKey) || (!settings.enableKeyFlicks && totalDist > 30 && crossedOtherKey))
 
-                if shouldPromoteFromFlick || shouldStartSwipe {
+                if shouldStartSwipe {
                     session.mode = .swipe
                     session.flickTriggered = false
                     session.initialKey.resetFlick(committed: false)
@@ -1428,16 +1442,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     session.currentKey.setPressed(false)
                     if session.points.count < 2 {
                         session.points = [session.startPoint, point]
+                        session.pointTimes = [session.startTime * 1000.0, CACurrentMediaTime() * 1000.0]
                     }
                     renderSwipeTrail(points: session.points)
                     continue
                 }
             }
 
-            // Check STRICT VERTICAL DOWN-FLICK (stays tight within a single key column & single row height).
-            if settings.enableKeyFlicks && (session.mode == .pending || session.mode == .flick) {
+            // Strict vertical down-flick locks out swipe typing for the rest of this touch.
+            if settings.enableKeyFlicks && session.mode == .pending {
                 if visibleFlickLabel(for: session.initialKey.spec) != nil,
-                   dy > 15 && dy <= flickMaxDrop && abs(dx) < flickMaxLateral && dy > abs(dx) * 2.2 {
+                   dy > 14 && dy <= flickMaxDrop && abs(dx) < flickMaxLateral && dy > abs(dx) * 2.4 {
                     session.mode = .flick
                     if longPressOwner == id { cancelLongPress() }
                     hideCallout()
@@ -1449,13 +1464,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     }
                     continue
                 }
-            }
-
-            // Sliding back up takes the flick back, so releasing types the letter.
-            if session.mode == .flick && dy <= 15 {
-                session.mode = .pending
-                session.flickTriggered = false
-                session.initialKey.setFlickProgress(0)
             }
 
             // Slide-follow while still tapping across ANY character/number/symbol/punctuation key,
