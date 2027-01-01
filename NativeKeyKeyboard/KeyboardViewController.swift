@@ -64,8 +64,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case swipe
         case cursorScrub
         case longPressPopup
+        case modeMenu
         case backspaceRepeat
         case backspaceScrub
+    }
+
+    private enum ModeMenuItem: Equatable {
+        case settings
+        case oneHanded(OneHandedMode)
     }
 
     private struct BackspaceScrubState {
@@ -222,6 +228,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var alternatePopupView: UIView?
     private var alternateLabels: [UILabel] = []
     private var highlightedAlternate: Int?
+    private var modeMenuView: UIView?
+    private var modeMenuTargets: [(item: ModeMenuItem, view: UIView)] = []
+    private var highlightedModeMenuItem: ModeMenuItem?
     private weak var calloutKey: KeyboardGlassKeyView?
     private var shownReturnLabel: String?
     private var longPressTask: Task<Void, Never>?
@@ -662,7 +671,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let baseKeysHeight: CGFloat = isFloatingPadMode ? 227 : useFullPadLayout ? (view.bounds.width > 1000 ? 340 : 260) : (traitCollection.verticalSizeClass == .compact ? 166 : 214)
         let scaledKeysHeight = round(baseKeysHeight * CGFloat(settings.keyboardHeightScale))
         let baseExtraNum: CGFloat = traitCollection.verticalSizeClass == .compact ? 40 : (useFullPadLayout ? 56 : 55)
-        let extraNumberRow: CGFloat = settings.showNumberRow ? round(baseExtraNum * CGFloat(settings.numberRowHeightScale) * CGFloat(settings.keyboardHeightScale)) : 0
+        // Only `.letters` (and full-height Settings) adds the 5th dedicated number row, so
+        // `.numbers` and `.symbols` keep the exact same per-row key height as `.letters`.
+        let pageHasNumRow = settings.showNumberRow && (currentPage == .letters || drawerMode == .settings)
+        let extraNumberRow: CGFloat = pageHasNumRow ? round(baseExtraNum * CGFloat(settings.numberRowHeightScale) * CGFloat(settings.keyboardHeightScale)) : 0
         let wantsBarSpace = settings.showTopBar || drawerMode != .none || barVisible
         let targetHeight: CGFloat = scaledKeysHeight + extraNumberRow + (wantsBarSpace ? 40 : 0)
         if let existing = heightConstraint {
@@ -799,6 +811,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         stopBackspaceRepeat()
         hideCallout()
         dismissAlternatives()
+        dismissModeMenu()
         if backspaceScrubState != nil { finishBackspaceScrub(commit: false) }
         for session in activeSessions.values {
             session.currentKey.setPressed(false)
@@ -928,7 +941,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let usableWidth = activeWidth - sidePadding * 2
         let hasNumRow = (currentPage == .letters && settings.showNumberRow && rowCount >= 5)
         let numScale = CGFloat(settings.numberRowHeightScale)
-        let kbScale = CGFloat(max(1.0, settings.keyboardHeightScale))
+        let kbScale = CGFloat(settings.keyboardHeightScale)
         let maxRowHeight: CGFloat = (useFullPadLayout ? 74.0 : 46.0) * kbScale
         let availHeight = bounds.height - verticalGap * CGFloat(rowCount - 1) - 4
         let effectiveRows: CGFloat = hasNumRow ? (CGFloat(rowCount - 1) + numScale) : CGFloat(rowCount)
@@ -1206,12 +1219,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 }
 
             case .modeSwitch:
-                // No callout popup on modifier keys (matches native iOS 27); long-press opens Quick Settings.
-                afterHold(session, milliseconds: 450) { [weak self] live in
-                    live.mode = .longPressPopup
+                // Hold 123 / ABC (300 ms) for the iOS 27 slide-to-select menu: Settings + Left / Full / Right.
+                afterHold(session, milliseconds: 300) { [weak self] live in
+                    guard let self else { return }
+                    live.mode = .modeMenu
                     live.initialKey.setPressed(false)
-                    self?.holdHaptic()
-                    self?.toggleDrawer(.settings)
+                    self.holdHaptic()
+                    self.presentModeMenu(for: live.initialKey)
                 }
 
             case .shift, .returnKey, .dismiss:
@@ -1288,6 +1302,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                         continue
                     }
                 }
+            }
+
+            if session.mode == .modeMenu {
+                highlightModeMenu(at: touch.location(in: view))
+                continue
             }
 
             if session.mode == .longPressPopup, totalDist > 10 || highlightedAlternate != nil {
@@ -1485,8 +1504,24 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .cursorScrub:
             break
 
+        case .modeMenu:
+            let selected = highlightedModeMenuItem
+            dismissModeMenu()
+            if let selected {
+                switch selected {
+                case .settings:
+                    toggleDrawer(.settings)
+                case .oneHanded(let mode):
+                    settings.oneHandedMode = mode
+                    SharedStore.shared.saveSettings(settings)
+                    laidOutSize = .zero
+                    layoutKeyFrames()
+                    keysSurface.setNeedsLayout()
+                }
+            }
+
         case .longPressPopup:
-            guard alternatePopupView != nil else { break } // Holding 123 opens settings instead.
+            guard alternatePopupView != nil else { break } // Defensive guard.
             if let index = highlightedAlternate, alternateLabels.indices.contains(index),
                let text = alternateLabels[index].text {
                 insertAlternate(text)
@@ -1553,6 +1588,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 // A committed session no longer owns the slider or popup; a newer finger may.
                 if !session.committed && session.mode == .backspaceScrub { finishBackspaceScrub(commit: false) }
                 if !session.committed && session.mode == .longPressPopup { dismissAlternatives() }
+                if !session.committed && session.mode == .modeMenu { dismissModeMenu() }
                 // Host/system edge gestures (e.g. Spotlight, home bar) occasionally cancel genuine
                 // taps on the top/bottom rows — commit short pending taps instead of dropping them!
                 let travel = hypot(session.lastPoint.x - session.startPoint.x, session.lastPoint.y - session.startPoint.y)
@@ -1646,6 +1682,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func showPage(_ page: KeyboardPage) {
         typedOnPage = false
         currentPage = page
+        applyHeightConstraint()
         rebuildKeys()
         updateAutoCapitalization()
     }
@@ -2534,6 +2571,120 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         highlightedAlternate = nil
         alternatePopupView?.removeFromSuperview()
         alternatePopupView = nil
+    }
+
+    // MARK: - iOS 27 Hold-123 Quick Menu (Settings + One-Handed Switcher)
+    private func presentModeMenu(for keyView: KeyboardGlassKeyView) {
+        dismissModeMenu()
+        dismissAlternatives()
+        hideCallout()
+
+        let showOneHanded = (!isRegularPad && traitCollection.verticalSizeClass != .compact)
+        let menuWidth: CGFloat = showOneHanded ? 214 : 186
+        let menuHeight: CGFloat = showOneHanded ? 98 : 52
+        let keyRect = keyView.convert(keyView.bounds, to: view)
+        let x = max(6, min(view.bounds.width - menuWidth - 6, keyRect.minX))
+        let y = max(4, keyRect.minY - menuHeight - 8)
+
+        let card = UIView(frame: CGRect(x: x, y: y, width: menuWidth, height: menuHeight))
+        card.layer.cornerRadius = 22
+        card.layer.cornerCurve = .continuous
+        card.layer.borderWidth = 0.6
+        card.layer.borderColor = isDarkTheme
+            ? UIColor.white.withAlphaComponent(0.18).cgColor
+            : UIColor.black.withAlphaComponent(0.10).cgColor
+        card.backgroundColor = isDarkTheme
+            ? UIColor(white: 0.22, alpha: 0.94)
+            : UIColor.white.withAlphaComponent(0.95)
+        card.layer.shadowColor = UIColor.black.cgColor
+        card.layer.shadowOpacity = isDarkTheme ? 0.42 : 0.18
+        card.layer.shadowOffset = CGSize(width: 0, height: 8)
+        card.layer.shadowRadius = 18
+
+        // Row 1: Settings…
+        let settingsRow = UIView(frame: CGRect(x: 8, y: 8, width: menuWidth - 16, height: 36))
+        settingsRow.layer.cornerRadius = 18
+        settingsRow.layer.cornerCurve = .continuous
+        let settingsLabel = UILabel(frame: settingsRow.bounds.insetBy(dx: 14, dy: 0))
+        settingsLabel.text = "Keyboard Settings…"
+        settingsLabel.font = .systemFont(ofSize: 16, weight: .regular)
+        settingsLabel.textColor = isDarkTheme ? .white : .label
+        settingsRow.addSubview(settingsLabel)
+        card.addSubview(settingsRow)
+        modeMenuTargets.append((item: .settings, view: settingsRow))
+
+        // Row 2: One-Handed Left / Full / Right icon strip (matches native iOS 27).
+        if showOneHanded {
+            let modes = OneHandedMode.allCases
+            let rowY: CGFloat = 50
+            let rowW = menuWidth - 16
+            let itemW = floor(rowW / CGFloat(modes.count))
+            let iconConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
+            for (idx, mode) in modes.enumerated() {
+                let pill = UIView(frame: CGRect(x: 8 + CGFloat(idx) * itemW, y: rowY, width: itemW, height: 40))
+                pill.layer.cornerRadius = 20
+                pill.layer.cornerCurve = .continuous
+                let icon = UIImageView(frame: pill.bounds)
+                icon.contentMode = .center
+                icon.image = UIImage(systemName: mode.systemImage, withConfiguration: iconConfig)
+                icon.tintColor = isDarkTheme ? .white : .label
+                pill.addSubview(icon)
+                card.addSubview(pill)
+                modeMenuTargets.append((item: .oneHanded(mode), view: pill))
+            }
+        }
+
+        view.addSubview(card)
+        modeMenuView = card
+        // Start with the currently active one-handed icon softly highlighted.
+        highlightedModeMenuItem = nil
+        updateModeMenuHighlight()
+    }
+
+    private func highlightModeMenu(at point: CGPoint) {
+        guard let card = modeMenuView else { return }
+        let local = card.convert(point, from: view)
+        var next: ModeMenuItem? = nil
+        if local.x >= -14 && local.x <= card.bounds.width + 14 &&
+            local.y >= -14 && local.y <= card.bounds.height + 14 {
+            for target in modeMenuTargets {
+                if target.view.frame.insetBy(dx: -4, dy: -4).contains(local) {
+                    next = target.item
+                    break
+                }
+            }
+        }
+        guard next != highlightedModeMenuItem else { return }
+        highlightedModeMenuItem = next
+        if next != nil && settings.enableHaptics {
+            impactGenerator.impactOccurred(intensity: 0.28)
+        }
+        updateModeMenuHighlight()
+    }
+
+    private func updateModeMenuHighlight() {
+        let activeFill = isDarkTheme
+            ? UIColor.white.withAlphaComponent(0.24)
+            : UIColor.black.withAlphaComponent(0.11)
+        let hoverFill = isDarkTheme
+            ? UIColor.white.withAlphaComponent(0.32)
+            : UIColor.systemBlue.withAlphaComponent(0.18)
+        for target in modeMenuTargets {
+            if highlightedModeMenuItem == target.item {
+                target.view.backgroundColor = hoverFill
+            } else if case .oneHanded(let mode) = target.item, mode == settings.oneHandedMode {
+                target.view.backgroundColor = activeFill
+            } else {
+                target.view.backgroundColor = .clear
+            }
+        }
+    }
+
+    private func dismissModeMenu() {
+        modeMenuTargets.removeAll()
+        highlightedModeMenuItem = nil
+        modeMenuView?.removeFromSuperview()
+        modeMenuView = nil
     }
 
     // MARK: - iPad Floating Gestures
