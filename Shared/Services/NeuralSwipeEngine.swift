@@ -113,6 +113,15 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
     private var layerOutBufB: [Float] = []
     private var projABuf: [Float] = []
     private var abBuf: [Float] = []
+    private var keyBiasBuf: [Float] = []
+    private var stepBiasBuf: [Float] = []
+    private var gruNegRBuf: [Float] = []
+    private var gruNegZBuf: [Float] = []
+    private var gruRBuf: [Float] = []
+    private var gruZBuf: [Float] = []
+    private var gruNArgBuf: [Float] = []
+    private var gruNBuf: [Float] = []
+    private var gruTmpBuf: [Float] = []
     private var ptrArgBuf: [Float] = []
     private var ptrTanhBuf: [Float] = []
     private var ptrDotBuf: [Float] = []
@@ -200,6 +209,15 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         self.layerOutBufB = [Float](repeating: 0, count: T * max(2 * H, maxConvOut))
         self.projABuf = [Float](repeating: 0, count: T * P)
         self.abBuf = [Float](repeating: 0, count: P)
+        self.keyBiasBuf = [Float](repeating: 0, count: K * P)
+        self.stepBiasBuf = [Float](repeating: 0, count: P)
+        self.gruNegRBuf = [Float](repeating: 0, count: H)
+        self.gruNegZBuf = [Float](repeating: 0, count: H)
+        self.gruRBuf = [Float](repeating: 0, count: H)
+        self.gruZBuf = [Float](repeating: 0, count: H)
+        self.gruNArgBuf = [Float](repeating: 0, count: H)
+        self.gruNBuf = [Float](repeating: 0, count: H)
+        self.gruTmpBuf = [Float](repeating: 0, count: H)
         self.ptrArgBuf = [Float](repeating: 0, count: K * P)
         self.ptrTanhBuf = [Float](repeating: 0, count: K * P)
         self.ptrDotBuf = [Float](repeating: 0, count: K)
@@ -798,6 +816,9 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
     }
 
     private func runBiGRULayer(_ layerIdx: Int, src: inout [Float], dst: inout [Float], T: Int, H: Int, H2: Int, H3: Int) {
+        var hInt32 = Int32(H)
+        var one: Float = 1.0
+        var negOne: Float = -1.0
         for d in 0..<2 {
             let dir = dirs[layerIdx * 2 + d]
             giBuf.withUnsafeMutableBufferPointer { giPtr in
@@ -824,6 +845,7 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
 
             var zero: Float = 0
             vDSP_vfill(&zero, &hBuf, 1, vDSP_Length(H))
+            let lenH = vDSP_Length(H)
 
             for s in 0..<T {
                 let t = d == 0 ? s : (T - 1 - s)
@@ -845,13 +867,36 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
                         }
                     }
                 }
+
+                // Vectorized GRU gate evaluation over all H=128 hidden units via vDSP + vForce.
                 let giBase = t * H3
                 let dstBase = t * H2 + d * H
+                giBuf.withUnsafeBufferPointer { giPtr in
+                    ghBuf.withUnsafeBufferPointer { ghPtr in
+                        guard let giB = giPtr.baseAddress, let ghB = ghPtr.baseAddress else { return }
+                        // r = sigmoid(gi[0..H] + gh[0..H])
+                        vDSP_vadd(giB.advanced(by: giBase), 1, ghB, 1, &gruTmpBuf, 1, lenH)
+                        vDSP_vsmul(gruTmpBuf, 1, &negOne, &gruNegRBuf, 1, lenH)
+                        vvexpf(&gruRBuf, gruNegRBuf, &hInt32)
+                        vDSP_vsadd(gruRBuf, 1, &one, &gruRBuf, 1, lenH)
+                        vvrecf(&gruRBuf, gruRBuf, &hInt32)
+
+                        // z = sigmoid(gi[H..2H] + gh[H..2H])
+                        vDSP_vadd(giB.advanced(by: giBase + H), 1, ghB.advanced(by: H), 1, &gruTmpBuf, 1, lenH)
+                        vDSP_vsmul(gruTmpBuf, 1, &negOne, &gruNegZBuf, 1, lenH)
+                        vvexpf(&gruZBuf, gruNegZBuf, &hInt32)
+                        vDSP_vsadd(gruZBuf, 1, &one, &gruZBuf, 1, lenH)
+                        vvrecf(&gruZBuf, gruZBuf, &hInt32)
+
+                        // n = tanh(gi[2H..3H] + r * gh[2H..3H])
+                        vDSP_vma(gruRBuf, 1, ghB.advanced(by: H2), 1, giB.advanced(by: giBase + H2), 1, &gruNArgBuf, 1, lenH)
+                        vvtanhf(&gruNBuf, gruNArgBuf, &hInt32)
+                    }
+                }
+                // h = n + z * (h - n)
                 for j in 0..<H {
-                    let r = Self.sigmoid(giBuf[giBase + j] + ghBuf[j])
-                    let z = Self.sigmoid(giBuf[giBase + H + j] + ghBuf[H + j])
-                    let nn = Self.fastTanh(giBuf[giBase + H2 + j] + r * ghBuf[H2 + j])
-                    let hj = (1.0 - z) * nn + z * hBuf[j]
+                    let nj = gruNBuf[j]
+                    let hj = nj + gruZBuf[j] * (hBuf[j] - nj)
                     hBuf[j] = hj
                     dst[dstBase + j] = hj
                 }
@@ -882,9 +927,23 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
             }
         }
 
+        // Factor invariant key terms ONCE per swipe instead of T * K = 1,664 times.
+        for k in 0..<K {
+            let kBase = k * 4
+            let cx = keyFeatsBuf[kBase + 0]
+            let cy = keyFeatsBuf[kBase + 1]
+            let kw = keyFeatsBuf[kBase + 2]
+            let kh = keyFeatsBuf[kBase + 3]
+            let outOff = k * P
+            for p in 0..<P {
+                keyBiasBuf[outOff + p] = ptrBb[p] - cx * ptrB[p] - cy * ptrB[P + p] + kw * ptrB[2 * P + p] + kh * ptrB[3 * P + p]
+            }
+        }
+
         let kpCount = K * P
         var kpInt32 = Int32(kpCount)
         var kp1Int32 = Int32(K + 1)
+        let lenP = vDSP_Length(P)
 
         for t in 0..<T {
             let zBase = t * H2
@@ -899,20 +958,21 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
             logProbsBuf[rowBase] = blankDot + blankB
 
             let aBase = t * P
-            for p in 0..<P { abBuf[p] = projABuf[aBase + p] + ptrBb[p] }
-
             let px = posXYBuf[t * 2]
             let py = posXYBuf[t * 2 + 1]
-            // Fill K x P argument matrix, then run ONE vectorized vvtanhf + cblas_sgemv per timestep.
-            for k in 0..<K {
-                let kBase = k * 4
-                let f0 = px - keyFeatsBuf[kBase + 0]
-                let f1 = py - keyFeatsBuf[kBase + 1]
-                let f2 = keyFeatsBuf[kBase + 2]
-                let f3 = keyFeatsBuf[kBase + 3]
-                let outOff = k * P
-                for p in 0..<P {
-                    ptrArgBuf[outOff + p] = abBuf[p] + f0 * ptrB[p] + f1 * ptrB[P + p] + f2 * ptrB[2 * P + p] + f3 * ptrB[3 * P + p]
+            for p in 0..<P {
+                stepBiasBuf[p] = projABuf[aBase + p] + px * ptrB[p] + py * ptrB[P + p]
+            }
+            // Add invariant key bias + timestep bias with contiguous vector adds.
+            keyBiasBuf.withUnsafeBufferPointer { kbPtr in
+                stepBiasBuf.withUnsafeBufferPointer { sbPtr in
+                    ptrArgBuf.withUnsafeMutableBufferPointer { paPtr in
+                        guard let kb = kbPtr.baseAddress, let sb = sbPtr.baseAddress, let pa = paPtr.baseAddress else { return }
+                        for k in 0..<K {
+                            let off = k * P
+                            vDSP_vadd(kb.advanced(by: off), 1, sb, 1, pa.advanced(by: off), 1, lenP)
+                        }
+                    }
                 }
             }
             vvtanhf(&ptrTanhBuf, ptrArgBuf, &kpInt32)

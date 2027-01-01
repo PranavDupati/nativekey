@@ -290,13 +290,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             controller.applyHeightConstraint()
         }
 
-        // Load the dictionaries once the keys are up. Until then the bar does without them, because
-        // waiting for them here would freeze the first keystroke (about 50 ms on an M4, more on an A13).
+        // Load dictionaries and the neural swipe model off the main thread once keys are on screen,
+        // avoiding any first-keystroke or first-swipe hitch. Do not eagerly allocate the fallback decoder.
         suggestionEngine.usesDictionary = false
         Task.detached(priority: .userInitiated) { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             await self?.dictionaryDidLoad(AutocorrectEngine.shared)
-            _ = SwipeTypingEngine.shared
+            _ = BigramLanguageModel.shared
+            _ = NeuralSwipeEngine.shared
         }
 
         ensureSettingsActionAccessible(&settings)
@@ -331,9 +332,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         inputModeButton.isHidden = !needsInputModeSwitchKey
         clipboardStatusMessage = nil
         if settings.enableHaptics {
-            softImpactGenerator.prepare()
-            impactGenerator.prepare()
-            mediumImpactGenerator.prepare()
+            let level = settings.hapticIntensity
+            if level < 0.40 {
+                softImpactGenerator.prepare()
+            } else if level > 0.72 {
+                mediumImpactGenerator.prepare()
+            } else {
+                impactGenerator.prepare()
+            }
         }
         applyHeightConstraint()
         applyTheme()
@@ -1796,6 +1802,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
             return String(prefix[start...])
         }()
+        // Check validity cache FIRST so valid English words skip expensive UITextChecker.guesses().
+        let isValid: Bool = {
+            if word.first?.isUppercase == true, let last = prefix.last, !".!?\n".contains(last) { return true }
+            if word.count <= 2 { return false }
+            if let cached = self.spellCheckCache[word] { return cached }
+            let range = NSRange(location: 0, length: word.utf16.count)
+            let valid = ["en_US", "en_GB"].contains { language in
+                self.spellChecker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
+            }
+            if self.spellCheckCache.count >= 512 {
+                self.spellCheckCache.removeAll(keepingCapacity: true)
+            }
+            self.spellCheckCache[word] = valid
+            return valid
+        }()
+        let guesses: [String] = {
+            guard !isValid, word.count >= 2 else { return [] }
+            let range = NSRange(location: 0, length: word.utf16.count)
+            return self.spellChecker.guesses(forWordRange: range, in: word, language: "en_US") ?? []
+        }()
+
         return ContextAutocorrectEngine.shared.correction(
             for: word,
             previousWord: prevWord,
@@ -1803,26 +1830,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             touches: currentWordTaps,
             keyCenters: keyCentersByChar,
             keyWidth: averageLetterKeyWidth,
-            systemGuesses: {
-                guard word.count >= 2 else { return [] }
-                let range = NSRange(location: 0, length: word.utf16.count)
-                return self.spellChecker.guesses(forWordRange: range, in: word, language: "en_US") ?? []
-            }(),
-            isSystemValid: {
-                // A capital in the middle of a sentence is a name.
-                if word.first?.isUppercase == true, let last = prefix.last, !".!?\n".contains(last) { return true }
-                if word.count <= 2 { return false }
-                if let cached = self.spellCheckCache[word] { return cached }
-                let range = NSRange(location: 0, length: word.utf16.count)
-                let valid = ["en_US", "en_GB"].contains { language in
-                    self.spellChecker.rangeOfMisspelledWord(in: word, range: range, startingAt: 0, wrap: false, language: language).location == NSNotFound
-                }
-                if self.spellCheckCache.count >= 512 {
-                    self.spellCheckCache.removeAll(keepingCapacity: true)
-                }
-                self.spellCheckCache[word] = valid
-                return valid
-            }()
+            systemGuesses: guesses,
+            isSystemValid: isValid
         )
     }
 
