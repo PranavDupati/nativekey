@@ -10,7 +10,9 @@ struct LiveTestView: View {
     @FocusState private var isRealFieldFocused: Bool
 
     #if canImport(UIKit)
-    private let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
+    private let softHapticGenerator = UIImpactFeedbackGenerator(style: .soft)
+    private let lightHapticGenerator = UIImpactFeedbackGenerator(style: .light)
+    private let mediumHapticGenerator = UIImpactFeedbackGenerator(style: .medium)
     #endif
 
     private let quickPrompts = [
@@ -70,12 +72,18 @@ struct LiveTestView: View {
                     // Interactive haptic intensity demo card
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
-                            Text("Haptic Feel")
+                            Text("Haptic Intensity")
                                 .font(.subheadline.weight(.semibold))
                             Spacer()
                             Text("\(Int(round(viewModel.settings.hapticIntensity * 100)))%")
                                 .font(.caption.monospacedDigit().weight(.medium))
                                 .foregroundStyle(.secondary)
+                        }
+
+                        if !SharedStore.shared.isUsingAppGroup {
+                            Text("Preview only — adjust live in Keyboard Settings (hold 123).")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
                         }
 
                         Slider(value: $viewModel.settings.hapticIntensity, in: 0.15...1.0)
@@ -88,9 +96,10 @@ struct LiveTestView: View {
                             }
 
                         Button {
+                            isRealFieldFocused = true
                             playDemoHaptic(viewModel.settings.hapticIntensity)
                         } label: {
-                            Label("Test Tap", systemImage: "hand.tap")
+                            Label("Test on Keyboard", systemImage: "keyboard")
                                 .font(.subheadline.weight(.medium))
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
@@ -112,7 +121,9 @@ struct LiveTestView: View {
             .navigationTitle("Try")
             .onAppear {
                 #if canImport(UIKit)
-                hapticGenerator.prepare()
+                softHapticGenerator.prepare()
+                lightHapticGenerator.prepare()
+                mediumHapticGenerator.prepare()
                 #endif
                 if viewModel.preferLiveKeyboardTest {
                     viewModel.preferLiveKeyboardTest = false
@@ -130,7 +141,16 @@ struct LiveTestView: View {
 
     private func playDemoHaptic(_ intensity: Double) {
         #if canImport(UIKit)
-        hapticGenerator.impactOccurred(intensity: CGFloat(min(1.0, max(0.15, intensity))))
+        let level = min(1.0, max(0.15, intensity))
+        let generator: UIImpactFeedbackGenerator
+        if level < 0.40 {
+            generator = softHapticGenerator
+        } else if level > 0.72 {
+            generator = mediumHapticGenerator
+        } else {
+            generator = lightHapticGenerator
+        }
+        generator.impactOccurred(intensity: CGFloat(level))
         #endif
     }
 }

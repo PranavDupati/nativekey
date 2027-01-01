@@ -245,18 +245,28 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func triggerHaptic(scale: CGFloat = 1.0) {
         guard settings.enableHaptics else { return }
-        let intensity = min(1.0, max(0.08, CGFloat(settings.hapticIntensity) * scale))
-        impactGenerator.impactOccurred(intensity: intensity)
+        let level = min(1.0, max(0.15, settings.hapticIntensity))
+        let intensity = min(1.0, max(0.12, CGFloat(level) * scale))
+        let generator: UIImpactFeedbackGenerator
+        if level < 0.40 {
+            generator = softImpactGenerator
+        } else if level > 0.72 {
+            generator = mediumImpactGenerator
+        } else {
+            generator = impactGenerator
+        }
+        generator.impactOccurred(intensity: intensity)
     }
 
     private func settingsDrawerHaptic() {
-        guard settings.enableHaptics else { return }
-        impactGenerator.impactOccurred(intensity: CGFloat(min(1.0, max(0.15, settings.hapticIntensity))))
+        triggerHaptic(scale: 1.0)
     }
 
     private var lastHapticSliderStep: Int = -1
 
+    private let softImpactGenerator = UIImpactFeedbackGenerator(style: .soft)
     private let impactGenerator = UIImpactFeedbackGenerator(style: .light)
+    private let mediumImpactGenerator = UIImpactFeedbackGenerator(style: .medium)
 
     // MARK: - Lifecycle
     override func viewDidLoad() {
@@ -320,7 +330,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         refreshFieldTraitsIfNeeded()
         inputModeButton.isHidden = !needsInputModeSwitchKey
         clipboardStatusMessage = nil
-        if settings.enableHaptics { impactGenerator.prepare() }
+        if settings.enableHaptics {
+            softImpactGenerator.prepare()
+            impactGenerator.prepare()
+            mediumImpactGenerator.prepare()
+        }
         applyHeightConstraint()
         applyTheme()
         if needsRebuild {
