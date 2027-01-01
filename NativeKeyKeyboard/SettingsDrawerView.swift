@@ -95,6 +95,9 @@ final class SettingsDrawerView: UIView {
     private var spaceSideControls: [(action: SpaceSideKeyAction, icon: UIImageView, label: UILabel, control: UISegmentedControl)] = []
 
     private var primaryLabels: [UILabel] = []
+    private var appliedThemeDark: Bool?
+    private var appliedReduceTransparency: Bool?
+    private var appliedPalette: DrawerPalette?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -549,35 +552,55 @@ final class SettingsDrawerView: UIView {
     }
 
     func update(settings: KeyboardSettings, isDark: Bool) {
-        let palette = DrawerPalette.resolve(isDark: isDark)
+        let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
+        let themeChanged = (appliedThemeDark != isDark || appliedReduceTransparency != reduceTransparency)
+        let palette: DrawerPalette
+        if themeChanged || appliedPalette == nil {
+            appliedThemeDark = isDark
+            appliedReduceTransparency = reduceTransparency
+            palette = DrawerPalette.resolve(isDark: isDark)
+            appliedPalette = palette
 
-        scrollContainer.applyTheme(isDark: isDark)
-        titleGlass.applyTheme(isDark: isDark)
-        tabsGlass.applyTheme(isDark: isDark)
-        closeGlass.applyTheme(isDark: isDark)
-        headerLabel.textColor = palette.primaryText
-        closeButton.apply(palette: palette)
-        closeButton.configuration?.background.backgroundColor = .clear
-        autocorrectHeader.apply(palette: palette)
-        autocorrectCard.apply(palette: palette)
-        behaviorHeader.apply(palette: palette)
-        behaviorCard.apply(palette: palette)
-        styleCard.apply(palette: palette)
-        shortcutsHeader.apply(palette: palette)
-        shortcutsCard.apply(palette: palette)
-        spaceSideHeader.apply(palette: palette)
-        spaceSideCard.apply(palette: palette)
+            scrollContainer.applyTheme(isDark: isDark)
+            titleGlass.applyTheme(isDark: isDark)
+            tabsGlass.applyTheme(isDark: isDark)
+            closeGlass.applyTheme(isDark: isDark)
+            headerLabel.textColor = palette.primaryText
+            closeButton.apply(palette: palette)
+            closeButton.configuration?.background.backgroundColor = .clear
+            autocorrectHeader.apply(palette: palette)
+            autocorrectCard.apply(palette: palette)
+            behaviorHeader.apply(palette: palette)
+            behaviorCard.apply(palette: palette)
+            styleCard.apply(palette: palette)
+            shortcutsHeader.apply(palette: palette)
+            shortcutsCard.apply(palette: palette)
+            spaceSideHeader.apply(palette: palette)
+            spaceSideCard.apply(palette: palette)
 
-        for label in primaryLabels {
-            label.textColor = palette.primaryText
+            for label in primaryLabels {
+                label.textColor = palette.primaryText
+            }
+            keyboardHeightValueLabel.textColor = palette.secondaryText
+            numberRowHeightValueLabel.textColor = palette.secondaryText
+            hapticIntensityValueLabel.textColor = palette.secondaryText
+            let sliderTint = palette.isDark ? UIColor.white.withAlphaComponent(0.75) : .systemBlue
+            keyboardHeightSlider.minimumTrackTintColor = sliderTint
+            numberRowHeightSlider.minimumTrackTintColor = sliderTint
+            hapticIntensitySlider.minimumTrackTintColor = sliderTint
+
+            for seg in [sectionTabs, intensityControl, topBarModeControl] {
+                DrawerStyle.apply(to: seg, palette: palette, fontSize: 11.5)
+            }
+            for entry in spaceSideControls {
+                DrawerStyle.apply(to: entry.control, palette: palette, fontSize: 11)
+            }
+            for entry in shortcutControls {
+                DrawerStyle.apply(to: entry.control, palette: palette, fontSize: 11)
+            }
+        } else {
+            palette = appliedPalette ?? DrawerPalette.resolve(isDark: isDark)
         }
-        keyboardHeightValueLabel.textColor = palette.secondaryText
-        numberRowHeightValueLabel.textColor = palette.secondaryText
-        hapticIntensityValueLabel.textColor = palette.secondaryText
-        let sliderTint = palette.isDark ? UIColor.white.withAlphaComponent(0.75) : .systemBlue
-        keyboardHeightSlider.minimumTrackTintColor = sliderTint
-        numberRowHeightSlider.minimumTrackTintColor = sliderTint
-        hapticIntensitySlider.minimumTrackTintColor = sliderTint
 
         keyboardHeightSlider.value = Float(settings.keyboardHeightScale)
         keyboardHeightValueLabel.text = "\(Int(round(settings.keyboardHeightScale * 100)))%"
@@ -589,10 +612,6 @@ final class SettingsDrawerView: UIView {
         hapticIntensityValueLabel.text = "\(Int(round(settings.hapticIntensity * 100)))%"
         hapticIntensityRow?.alpha = settings.enableHaptics ? 1.0 : 0.42
         hapticIntensityRow?.isUserInteractionEnabled = settings.enableHaptics
-
-        for seg in [sectionTabs, intensityControl, topBarModeControl] {
-            DrawerStyle.apply(to: seg, palette: palette, fontSize: 11.5)
-        }
 
         let intensity = settings.effectiveAutocorrectIntensity
         if let idx = AutocorrectIntensity.allCases.firstIndex(of: intensity) {
@@ -617,7 +636,6 @@ final class SettingsDrawerView: UIView {
         shortcutsCard.isUserInteractionEnabled = barEnabled
 
         for entry in spaceSideControls {
-            DrawerStyle.apply(to: entry.control, palette: palette, fontSize: 11)
             if settings.leftSpaceSideKey == entry.action {
                 entry.control.selectedSegmentIndex = ShortcutPlacement.left.rawValue
             } else if settings.rightSpaceSideKey == entry.action {
@@ -639,7 +657,6 @@ final class SettingsDrawerView: UIView {
         commaPeriodSwitch.isOn = settings.showCommaAndPeriod
 
         for entry in shortcutControls {
-            DrawerStyle.apply(to: entry.control, palette: palette, fontSize: 11)
             if settings.leftPinnedActions.contains(entry.action) {
                 entry.control.selectedSegmentIndex = ShortcutPlacement.left.rawValue
             } else if settings.rightPinnedActions.contains(entry.action) {

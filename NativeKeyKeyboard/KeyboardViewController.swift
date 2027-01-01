@@ -1035,10 +1035,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func updateReturnKeyAppearance() {
         let ret = returnKeyConfig()
         let proxy = textDocumentProxy
-        let isFieldEmpty = (proxy.documentContextBeforeInput?.isEmpty != false) &&
-            (proxy.documentContextAfterInput?.isEmpty != false) &&
-            !cachedHasSelection
-        let disabledByHost = (proxy.enablesReturnKeyAutomatically == true) && isFieldEmpty
+        let disabledByHost: Bool
+        if proxy.enablesReturnKeyAutomatically == true && !cachedHasSelection {
+            // Only query documentContext* over XPC when the host actually dims Return on empty text.
+            disabledByHost = (proxy.documentContextBeforeInput?.isEmpty != false) &&
+                (proxy.documentContextAfterInput?.isEmpty != false)
+        } else {
+            disabledByHost = false
+        }
         let shouldAccent = (ret.label != "Return") && !disabledByHost
         guard ret.label != shownReturnLabel || shouldAccent != shownReturnAccent,
               let returnKey = keyViews.first(where: { $0.spec.kind == .returnKey }) else { return }

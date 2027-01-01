@@ -22,6 +22,7 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: YES
     DEAD_CODE_STRIPPING: YES
     OTHER_CFLAGS: "$(inherited) -DACCELERATE_NEW_LAPACK"
+    OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK"
   configs:
     Release:
       SWIFT_COMPILATION_MODE: wholemodule

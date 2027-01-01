@@ -31,6 +31,7 @@ struct DrawerPalette {
     let accentFill: UIColor
     let accentForeground: UIColor
 
+    @MainActor
     static func resolve(isDark: Bool) -> DrawerPalette {
         let solid = UIAccessibility.isReduceTransparencyEnabled
         if isDark {
@@ -213,6 +214,9 @@ final class DrawerSectionHeader: UIView {
 /// genuine `UIGlassEffect(style: .regular)` lens with crisp specular rim and soft elevation.
 final class DrawerGlassCapsule: UIView {
     private let glassView = UIVisualEffectView(effect: nil)
+    private var lastLayoutSize: CGSize = .zero
+    private var appliedDark: Bool?
+    private var appliedReduceTransparency: Bool?
     let contentView: UIView
 
     init(cornerRadius: CGFloat? = nil) {
@@ -248,6 +252,8 @@ final class DrawerGlassCapsule: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        guard bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
         let r = bounds.height * 0.5
         glassView.layer.cornerRadius = r
         layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: r).cgPath
@@ -260,7 +266,11 @@ final class DrawerGlassCapsule: UIView {
     }
 
     func applyTheme(isDark: Bool) {
-        if UIAccessibility.isReduceTransparencyEnabled {
+        let reduceTransparency = UIAccessibility.isReduceTransparencyEnabled
+        guard appliedDark != isDark || appliedReduceTransparency != reduceTransparency else { return }
+        appliedDark = isDark
+        appliedReduceTransparency = reduceTransparency
+        if reduceTransparency {
             glassView.effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
             glassView.layer.borderWidth = 0.5
             glassView.layer.borderColor = (isDark ? UIColor.white : UIColor.black).withAlphaComponent(0.12).cgColor
@@ -289,6 +299,7 @@ final class DrawerGlassCapsule: UIView {
 final class DrawerScrollEdgeContainer: UIView {
     private let scrollHost = UIView()
     private let fadeMask = CAGradientLayer()
+    private var lastLayoutSize: CGSize = .zero
     private let topFadeHeight: CGFloat
     private let topClearHeight: CGFloat
     private let bottomFadeHeight: CGFloat
@@ -305,6 +316,13 @@ final class DrawerScrollEdgeContainer: UIView {
         scrollHost.backgroundColor = .clear
         fadeMask.startPoint = CGPoint(x: 0.5, y: 0.0)
         fadeMask.endPoint = CGPoint(x: 0.5, y: 1.0)
+        fadeMask.colors = [
+            UIColor.clear.cgColor,
+            UIColor.white.withAlphaComponent(0.62).cgColor,
+            UIColor.white.cgColor,
+            UIColor.white.cgColor,
+            UIColor.white.withAlphaComponent(0.28).cgColor
+        ]
         scrollHost.layer.mask = fadeMask
         addSubview(scrollHost)
 
@@ -351,7 +369,8 @@ final class DrawerScrollEdgeContainer: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let h = bounds.height
-        guard h > 1 else { return }
+        guard h > 1, bounds.size != lastLayoutSize else { return }
+        lastLayoutSize = bounds.size
 
         // Keep blurred rows softly visible right behind the floating Liquid Glass header
         // capsules (matching App Library), dissolving cleanly only at the very top/bottom edges.
@@ -359,14 +378,6 @@ final class DrawerScrollEdgeContainer: UIView {
         let pTopMid = max(0.02, min(0.28, (topClearHeight * 0.55) / h))
         let pFull = max(pTopMid, min(0.55, (topClearHeight + topFadeHeight) / h))
         let pBotStart = max(pFull, min(1.0, (h - bottomFadeHeight) / h))
-
-        fadeMask.colors = [
-            UIColor.clear.cgColor,
-            UIColor.white.withAlphaComponent(0.62).cgColor,
-            UIColor.white.cgColor,
-            UIColor.white.cgColor,
-            UIColor.white.withAlphaComponent(0.28).cgColor
-        ]
         fadeMask.locations = [
             0.0,
             NSNumber(value: Double(pTopMid)),
