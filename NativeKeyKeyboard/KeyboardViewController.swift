@@ -656,13 +656,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if isFloatingPadMode {
             sheetContainer.backgroundColor = dark
                 ? UIColor(red: 0.08, green: 0.09, blue: 0.08, alpha: 0.62)
-                : UIColor(white: 0.84, alpha: 0.80) // Dark enough to see white keys on.
+                : UIColor(white: 0.84, alpha: 0.80)
             sheetRimLayer.strokeColor = dark
                 ? UIColor.white.withAlphaComponent(0.18).cgColor
                 : UIColor.white.withAlphaComponent(0.75).cgColor
             if #available(iOS 26.0, *), let glassView = sheetGlassView {
                 let effect = UIGlassEffect(style: .regular)
-                effect.tintColor = dark ? UIColor(white: 0.08, alpha: 0.42) : UIColor(white: 0.94, alpha: 0.34)
+                effect.tintColor = dark ? UIColor(white: 0.08, alpha: 0.42) : UIColor(white: 0.74, alpha: 0.80) // Dark enough to see white keys on.
                 glassView.effect = effect
             }
         } else {
