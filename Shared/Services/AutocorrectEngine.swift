@@ -476,13 +476,14 @@ public final class AutocorrectEngine: Sendable {
                 inputBuf[len] = b
                 len += 1
             }
-            let inputPtr = UnsafeBufferPointer(start: inputBuf.baseAddress, count: len)
+            guard let inputBase = inputBuf.baseAddress else { return nil }
+            let inputPtr = UnsafeBufferPointer(start: inputBase, count: len)
 
             // 2. Pin arena & scratch buffers once for zero-allocation lookups + DP scoring.
             return arena.withUnsafeBufferPointer { (arenaPtr) -> String? in
                 guard let arenaBase = arenaPtr.baseAddress else { return nil }
 
-                if findExactIndex(hash: Self.fnv1a48(inputPtr), base: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) != nil {
+                if findExactIndex(hash: Self.fnv1a48(inputPtr), base: inputBase, length: len, arenaBase: arenaBase) != nil {
                     return nil
                 }
 
@@ -508,11 +509,11 @@ public final class AutocorrectEngine: Sendable {
 
                 let seenCap = allowEdit2 ? 128 : 64
                 return withUnsafeTemporaryAllocation(of: Int32.self, capacity: seenCap) { seenBuf in
+                    guard let seenBase = seenBuf.baseAddress else { return nil }
                     var seenCount = 0
-                    let seenBase = seenBuf.baseAddress!
 
                     return withUnsafeTemporaryAllocation(of: Float.self, capacity: 28 * 3) { dlScratch in
-                        let dlBase = dlScratch.baseAddress!
+                        guard let dlBase = dlScratch.baseAddress else { return nil }
 
                         @inline(__always)
                         func hasSeen(_ cand: Int32) -> Bool {
@@ -574,11 +575,11 @@ public final class AutocorrectEngine: Sendable {
                         // (b) delete(input) == dictWord (extra character) & delete(input) == delete(dictWord) (sub/transpose)
                         var prevDelHash: UInt64 = .max
                         for skip in 0..<len {
-                            let delHash = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: skip)
+                            let delHash = Self.fnv1a48(base: inputBase, length: len, skip1: skip)
                             if delHash == prevDelHash { continue }
                             prevDelHash = delHash
 
-                            if let exactIdx = findExactIndex(hash: delHash, base: inputPtr.baseAddress!, length: len, skip1: skip, arenaBase: arenaBase) {
+                            if let exactIdx = findExactIndex(hash: delHash, base: inputBase, length: len, skip1: skip, arenaBase: arenaBase) {
                                 let candIdx = Int32(exactIdx)
                                 if !hasSeen(candIdx) {
                                     markSeen(candIdx)
@@ -592,7 +593,7 @@ public final class AutocorrectEngine: Sendable {
                         //     no single-word correction was found (keeps proper nouns and typos intact).
                         //     Runs before the distance-2 sweep, which would delete one of the two words.
                         if bestIdx < 0 && !hasUpper && len >= 4 && len <= 16 && intensity != .light {
-                            if let split = findCompoundSplit(bytes: inputPtr.baseAddress!, length: len, arenaBase: arenaBase) {
+                            if let split = findCompoundSplit(bytes: inputBase, length: len, arenaBase: arenaBase) {
                                 return split == rawWord || isProtected(rawWord) ? nil : split
                             }
                         }
@@ -602,8 +603,8 @@ public final class AutocorrectEngine: Sendable {
                         if allowEdit2 && (bestIdx < 0 || bestScore > 1.15) {
                             for s1 in 0..<(len - 1) {
                                 for s2 in (s1 + 1)..<len {
-                                    let h2 = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2)
-                                    if let exact2 = findExactIndex(hash: h2, base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2, arenaBase: arenaBase) {
+                                    let h2 = Self.fnv1a48(base: inputBase, length: len, skip1: s1, skip2: s2)
+                                    if let exact2 = findExactIndex(hash: h2, base: inputBase, length: len, skip1: s1, skip2: s2, arenaBase: arenaBase) {
                                         let candIdx = Int32(exact2)
                                         if !hasSeen(candIdx) {
                                             markSeen(candIdx)
@@ -633,7 +634,7 @@ public final class AutocorrectEngine: Sendable {
                                     guard abs(len - candLen) <= 1 else { continue }
                                     let candStart = Int(offsets[idx])
                                     let cost = Self.damerauLevenshteinBytes(
-                                        a: inputPtr.baseAddress!, aLen: len,
+                                        a: inputBase, aLen: len,
                                         b: arenaBase + candStart, bLen: candLen,
                                         maxCost: fuzzyCap,
                                         scratch: dlBase
@@ -804,7 +805,7 @@ public final class AutocorrectEngine: Sendable {
         var prevRowMin: Float = 0
 
         return qwertyDist.withUnsafeBufferPointer { qPtr in
-            let qBase = qPtr.baseAddress!
+            guard let qBase = qPtr.baseAddress else { return Float(max(aLen, bLen)) }
             for i in 1...aLen {
                 let ai = a[i - 1]
                 let aiPrev = i > 1 ? a[i - 2] : 0

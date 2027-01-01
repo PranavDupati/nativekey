@@ -578,8 +578,12 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
     private static func logAddExp(_ a: Float, _ b: Float) -> Float {
         let hi = max(a, b)
         let lo = min(a, b)
-        if lo <= -1e29 { return hi }
-        return hi + log1p(fastExp(lo - hi))
+        let diff = lo - hi
+        if diff < -16.0 { return hi }
+        // Fast log1p(exp(diff)) for diff in [-16, 0] avoiding libm log1p call overhead.
+        let e = fastExp(diff)
+        let e2 = e * e
+        return hi + (e - e2 * (0.5 - e * (0.33333334 - e * 0.25)))
     }
 
     // MARK: - Public Neural Decode API (zero per-swipe allocations)
@@ -819,19 +823,23 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         var hInt32 = Int32(H)
         var one: Float = 1.0
         var negOne: Float = -1.0
+        var zero: Float = 0.0
+        let lenH = vDSP_Length(H)
+        let h3Bytes = H3 * 4
+
         for d in 0..<2 {
             let dir = dirs[layerIdx * 2 + d]
             giBuf.withUnsafeMutableBufferPointer { giPtr in
+                guard let gBase = giPtr.baseAddress else { return }
                 dir.bih.withUnsafeBufferPointer { bPtr in
-                    guard let gBase = giPtr.baseAddress, let bBase = bPtr.baseAddress else { return }
-                    let rowBytes = H3 * 4
+                    guard let bBase = bPtr.baseAddress else { return }
                     for t in 0..<T {
-                        memcpy(gBase.advanced(by: t * H3), bBase, rowBytes)
+                        memcpy(gBase.advanced(by: t * H3), bBase, h3Bytes)
                     }
                 }
                 src.withUnsafeBufferPointer { aPtr in
                     dir.wih.withUnsafeBufferPointer { wPtr in
-                        guard let aBase = aPtr.baseAddress, let wBase = wPtr.baseAddress, let gBase = giPtr.baseAddress else { return }
+                        guard let aBase = aPtr.baseAddress, let wBase = wPtr.baseAddress else { return }
                         cblas_sgemm(
                             CblasRowMajor, CblasNoTrans, CblasNoTrans,
                             Int32(T), Int32(H3), Int32(dir.inDim),
@@ -841,64 +849,61 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
                         )
                     }
                 }
-            }
 
-            var zero: Float = 0
-            vDSP_vfill(&zero, &hBuf, 1, vDSP_Length(H))
-            let lenH = vDSP_Length(H)
+                // Hoist ALL buffer locks outside the T=64 recurrence loop (eliminates ~1,280 exclusivity checks/swipe).
+                dir.bhh.withUnsafeBufferPointer { bhhPtr in
+                    dir.whh.withUnsafeBufferPointer { whhPtr in
+                        hBuf.withUnsafeMutableBufferPointer { hPtr in
+                            ghBuf.withUnsafeMutableBufferPointer { ghPtr in
+                                dst.withUnsafeMutableBufferPointer { dstPtr in
+                                    guard let bhhB = bhhPtr.baseAddress,
+                                          let whhB = whhPtr.baseAddress,
+                                          let hB = hPtr.baseAddress,
+                                          let ghB = ghPtr.baseAddress,
+                                          let dstB = dstPtr.baseAddress else { return }
+                                    vDSP_vfill(&zero, hB, 1, lenH)
 
-            for s in 0..<T {
-                let t = d == 0 ? s : (T - 1 - s)
-                ghBuf.withUnsafeMutableBufferPointer { gPtr in
-                    dir.bhh.withUnsafeBufferPointer { bPtr in
-                        guard let gBase = gPtr.baseAddress, let bBase = bPtr.baseAddress else { return }
-                        memcpy(gBase, bBase, H3 * 4)
-                    }
-                    dir.whh.withUnsafeBufferPointer { wPtr in
-                        hBuf.withUnsafeBufferPointer { hPtr in
-                            guard let wBase = wPtr.baseAddress, let hBase = hPtr.baseAddress, let gBase = gPtr.baseAddress else { return }
-                            cblas_sgemv(
-                                CblasRowMajor, CblasTrans,
-                                Int32(H), Int32(H3),
-                                1.0, wBase, Int32(H3),
-                                hBase, 1,
-                                1.0, gBase, 1
-                            )
+                                    for s in 0..<T {
+                                        let t = d == 0 ? s : (T - 1 - s)
+                                        memcpy(ghB, bhhB, h3Bytes)
+                                        cblas_sgemv(
+                                            CblasRowMajor, CblasTrans,
+                                            Int32(H), Int32(H3),
+                                            1.0, whhB, Int32(H3),
+                                            hB, 1,
+                                            1.0, ghB, 1
+                                        )
+
+                                        let giRow = gBase.advanced(by: t * H3)
+                                        let dstRow = dstB.advanced(by: t * H2 + d * H)
+
+                                        // r = sigmoid(gi[0..H] + gh[0..H])
+                                        vDSP_vadd(giRow, 1, ghB, 1, &gruTmpBuf, 1, lenH)
+                                        vDSP_vsmul(gruTmpBuf, 1, &negOne, &gruNegRBuf, 1, lenH)
+                                        vvexpf(&gruRBuf, gruNegRBuf, &hInt32)
+                                        vDSP_vsadd(gruRBuf, 1, &one, &gruRBuf, 1, lenH)
+                                        vvrecf(&gruRBuf, gruRBuf, &hInt32)
+
+                                        // z = sigmoid(gi[H..2H] + gh[H..2H])
+                                        vDSP_vadd(giRow.advanced(by: H), 1, ghB.advanced(by: H), 1, &gruTmpBuf, 1, lenH)
+                                        vDSP_vsmul(gruTmpBuf, 1, &negOne, &gruNegZBuf, 1, lenH)
+                                        vvexpf(&gruZBuf, gruNegZBuf, &hInt32)
+                                        vDSP_vsadd(gruZBuf, 1, &one, &gruZBuf, 1, lenH)
+                                        vvrecf(&gruZBuf, gruZBuf, &hInt32)
+
+                                        // n = tanh(gi[2H..3H] + r * gh[2H..3H])
+                                        vDSP_vma(gruRBuf, 1, ghB.advanced(by: H2), 1, giRow.advanced(by: H2), 1, &gruNArgBuf, 1, lenH)
+                                        vvtanhf(&gruNBuf, gruNArgBuf, &hInt32)
+
+                                        // h = n + z * (h - n) vectorized via vDSP
+                                        vDSP_vsub(gruNBuf, 1, hB, 1, &gruTmpBuf, 1, lenH)
+                                        vDSP_vma(gruZBuf, 1, gruTmpBuf, 1, gruNBuf, 1, hB, 1, lenH)
+                                        memcpy(dstRow, hB, H * 4)
+                                    }
+                                }
+                            }
                         }
                     }
-                }
-
-                // Vectorized GRU gate evaluation over all H=128 hidden units via vDSP + vForce.
-                let giBase = t * H3
-                let dstBase = t * H2 + d * H
-                giBuf.withUnsafeBufferPointer { giPtr in
-                    ghBuf.withUnsafeBufferPointer { ghPtr in
-                        guard let giB = giPtr.baseAddress, let ghB = ghPtr.baseAddress else { return }
-                        // r = sigmoid(gi[0..H] + gh[0..H])
-                        vDSP_vadd(giB.advanced(by: giBase), 1, ghB, 1, &gruTmpBuf, 1, lenH)
-                        vDSP_vsmul(gruTmpBuf, 1, &negOne, &gruNegRBuf, 1, lenH)
-                        vvexpf(&gruRBuf, gruNegRBuf, &hInt32)
-                        vDSP_vsadd(gruRBuf, 1, &one, &gruRBuf, 1, lenH)
-                        vvrecf(&gruRBuf, gruRBuf, &hInt32)
-
-                        // z = sigmoid(gi[H..2H] + gh[H..2H])
-                        vDSP_vadd(giB.advanced(by: giBase + H), 1, ghB.advanced(by: H), 1, &gruTmpBuf, 1, lenH)
-                        vDSP_vsmul(gruTmpBuf, 1, &negOne, &gruNegZBuf, 1, lenH)
-                        vvexpf(&gruZBuf, gruNegZBuf, &hInt32)
-                        vDSP_vsadd(gruZBuf, 1, &one, &gruZBuf, 1, lenH)
-                        vvrecf(&gruZBuf, gruZBuf, &hInt32)
-
-                        // n = tanh(gi[2H..3H] + r * gh[2H..3H])
-                        vDSP_vma(gruRBuf, 1, ghB.advanced(by: H2), 1, giB.advanced(by: giBase + H2), 1, &gruNArgBuf, 1, lenH)
-                        vvtanhf(&gruNBuf, gruNArgBuf, &hInt32)
-                    }
-                }
-                // h = n + z * (h - n)
-                for j in 0..<H {
-                    let nj = gruNBuf[j]
-                    let hj = nj + gruZBuf[j] * (hBuf[j] - nj)
-                    hBuf[j] = hj
-                    dst[dstBase + j] = hj
                 }
             }
         }
@@ -906,8 +911,9 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
 
     private func runPointerHead(src: inout [Float], T: Int, H2: Int, P: Int, K: Int) {
         projABuf.withUnsafeMutableBufferPointer { pPtr in
+            guard let pBase = pPtr.baseAddress else { return }
             ptrAb.withUnsafeBufferPointer { bPtr in
-                guard let pBase = pPtr.baseAddress, let bBase = bPtr.baseAddress else { return }
+                guard let bBase = bPtr.baseAddress else { return }
                 let rowBytes = P * 4
                 for t in 0..<T {
                     memcpy(pBase.advanced(by: t * P), bBase, rowBytes)
@@ -915,7 +921,7 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
             }
             src.withUnsafeBufferPointer { aPtr in
                 ptrA.withUnsafeBufferPointer { wPtr in
-                    guard let aBase = aPtr.baseAddress, let wBase = wPtr.baseAddress, let pBase = pPtr.baseAddress else { return }
+                    guard let aBase = aPtr.baseAddress, let wBase = wPtr.baseAddress else { return }
                     cblas_sgemm(
                         CblasRowMajor, CblasNoTrans, CblasNoTrans,
                         Int32(T), Int32(P), Int32(H2),
@@ -944,69 +950,79 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         var kpInt32 = Int32(kpCount)
         var kp1Int32 = Int32(K + 1)
         let lenP = vDSP_Length(P)
+        let lenK = vDSP_Length(K)
+        let lenK1 = vDSP_Length(K + 1)
+        let lenH2 = vDSP_Length(H2)
+        var wb = ptrWb
 
-        for t in 0..<T {
-            let zBase = t * H2
-            var blankDot: Float = 0
-            src.withUnsafeBufferPointer { sPtr in
-                blankW.withUnsafeBufferPointer { bwPtr in
-                    guard let sBase = sPtr.baseAddress, let bwBase = bwPtr.baseAddress else { return }
-                    vDSP_dotpr(sBase.advanced(by: zBase), 1, bwBase, 1, &blankDot, vDSP_Length(H2))
-                }
-            }
-            let rowBase = t * (K + 1)
-            logProbsBuf[rowBase] = blankDot + blankB
+        // Hoist ALL pointer locks outside the T=64 timestep loop.
+        src.withUnsafeBufferPointer { sPtr in
+            blankW.withUnsafeBufferPointer { bwPtr in
+                projABuf.withUnsafeBufferPointer { paPtr in
+                    ptrB.withUnsafeBufferPointer { bPtr in
+                        keyBiasBuf.withUnsafeBufferPointer { kbPtr in
+                            ptrTanhBuf.withUnsafeMutableBufferPointer { tPtr in
+                                ptrW.withUnsafeBufferPointer { wPtr in
+                                    ptrDotBuf.withUnsafeMutableBufferPointer { dPtr in
+                                        logProbsBuf.withUnsafeMutableBufferPointer { lpPtr in
+                                            guard let sBase = sPtr.baseAddress,
+                                                  let bwBase = bwPtr.baseAddress,
+                                                  let paBase = paPtr.baseAddress,
+                                                  let bBase = bPtr.baseAddress,
+                                                  let kbBase = kbPtr.baseAddress,
+                                                  let tBase = tPtr.baseAddress,
+                                                  let wBase = wPtr.baseAddress,
+                                                  let dBase = dPtr.baseAddress,
+                                                  let lpBase = lpPtr.baseAddress else { return }
+                                            let b1Base = bBase.advanced(by: P)
 
-            let aBase = t * P
-            let px = posXYBuf[t * 2]
-            let py = posXYBuf[t * 2 + 1]
-            for p in 0..<P {
-                stepBiasBuf[p] = projABuf[aBase + p] + px * ptrB[p] + py * ptrB[P + p]
-            }
-            // Add invariant key bias + timestep bias with contiguous vector adds.
-            keyBiasBuf.withUnsafeBufferPointer { kbPtr in
-                stepBiasBuf.withUnsafeBufferPointer { sbPtr in
-                    ptrArgBuf.withUnsafeMutableBufferPointer { paPtr in
-                        guard let kb = kbPtr.baseAddress, let sb = sbPtr.baseAddress, let pa = paPtr.baseAddress else { return }
-                        for k in 0..<K {
-                            let off = k * P
-                            vDSP_vadd(kb.advanced(by: off), 1, sb, 1, pa.advanced(by: off), 1, lenP)
+                                            for t in 0..<T {
+                                                var blankDot: Float = 0
+                                                vDSP_dotpr(sBase.advanced(by: t * H2), 1, bwBase, 1, &blankDot, lenH2)
+                                                let rowBase = t * (K + 1)
+                                                let rowPtr = lpBase.advanced(by: rowBase)
+                                                rowPtr.pointee = blankDot + blankB
+
+                                                var px = posXYBuf[t * 2]
+                                                var py = posXYBuf[t * 2 + 1]
+                                                vDSP_vsma(bBase, 1, &px, paBase.advanced(by: t * P), 1, &stepBiasBuf, 1, lenP)
+                                                vDSP_vsma(b1Base, 1, &py, stepBiasBuf, 1, &stepBiasBuf, 1, lenP)
+
+                                                ptrArgBuf.withUnsafeMutableBufferPointer { argPtr in
+                                                    guard let argBase = argPtr.baseAddress else { return }
+                                                    for k in 0..<K {
+                                                        let off = k * P
+                                                        vDSP_vadd(kbBase.advanced(by: off), 1, stepBiasBuf, 1, argBase.advanced(by: off), 1, lenP)
+                                                    }
+                                                }
+                                                vvtanhf(tBase, ptrArgBuf, &kpInt32)
+                                                cblas_sgemv(
+                                                    CblasRowMajor, CblasNoTrans,
+                                                    Int32(K), Int32(P),
+                                                    1.0, tBase, Int32(P),
+                                                    wBase, 1,
+                                                    0.0, dBase, 1
+                                                )
+                                                vDSP_vsadd(dBase, 1, &wb, rowPtr.advanced(by: 1), 1, lenK)
+
+                                                // Vectorized log-softmax row using vDSP + vvexpf.
+                                                var mx: Float = 0
+                                                vDSP_maxv(rowPtr, 1, &mx, lenK1)
+                                                var negMx = -mx
+                                                vDSP_vsadd(rowPtr, 1, &negMx, rowPtr, 1, lenK1)
+                                                vvexpf(&expRowBuf, rowPtr, &kp1Int32)
+                                                var sumExp: Float = 0
+                                                vDSP_sve(expRowBuf, 1, &sumExp, lenK1)
+                                                var negLogSum = -log(max(1e-30, sumExp))
+                                                vDSP_vsadd(rowPtr, 1, &negLogSum, rowPtr, 1, lenK1)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-            }
-            vvtanhf(&ptrTanhBuf, ptrArgBuf, &kpInt32)
-            ptrTanhBuf.withUnsafeBufferPointer { tPtr in
-                ptrW.withUnsafeBufferPointer { wPtr in
-                    ptrDotBuf.withUnsafeMutableBufferPointer { dPtr in
-                        guard let tBase = tPtr.baseAddress, let wBase = wPtr.baseAddress, let dBase = dPtr.baseAddress else { return }
-                        cblas_sgemv(
-                            CblasRowMajor, CblasNoTrans,
-                            Int32(K), Int32(P),
-                            1.0, tBase, Int32(P),
-                            wBase, 1,
-                            0.0, dBase, 1
-                        )
-                    }
-                }
-            }
-            for k in 0..<K {
-                logProbsBuf[rowBase + 1 + k] = ptrDotBuf[k] + ptrWb
-            }
-
-            // Vectorized log-softmax row using vDSP + vvexpf.
-            logProbsBuf.withUnsafeMutableBufferPointer { lpPtr in
-                guard let lpBase = lpPtr.baseAddress else { return }
-                let rowPtr = lpBase.advanced(by: rowBase)
-                var mx: Float = 0
-                vDSP_maxv(rowPtr, 1, &mx, vDSP_Length(K + 1))
-                var negMx = -mx
-                vDSP_vsadd(rowPtr, 1, &negMx, rowPtr, 1, vDSP_Length(K + 1))
-                vvexpf(&expRowBuf, rowPtr, &kp1Int32)
-                var sumExp: Float = 0
-                vDSP_sve(expRowBuf, 1, &sumExp, vDSP_Length(K + 1))
-                var negLogSum = -log(max(1e-30, sumExp))
-                vDSP_vsadd(rowPtr, 1, &negLogSum, rowPtr, 1, vDSP_Length(K + 1))
             }
         }
     }

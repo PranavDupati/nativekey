@@ -13,6 +13,9 @@ public final class SharedStore: @unchecked Sendable {
     private let learnedWordsKey = "nativekey.learnedWords.v1"
     // shortcut: past the cap, words that sort last are dropped; store insertion order if anyone reaches it
     private let maxLearnedWords = 2000
+    private let maxSettingsBytes = 64 * 1024
+    private let maxClipboardBytes = 1024 * 1024
+    private let maxClipboardCount = 200
 
     public let userDefaults: UserDefaults
     public let isUsingAppGroup: Bool
@@ -35,6 +38,7 @@ public final class SharedStore: @unchecked Sendable {
 
     public func loadSettings() -> KeyboardSettings {
         guard let data = userDefaults.data(forKey: settingsKey),
+              data.count <= maxSettingsBytes,
               let decoded = try? JSONDecoder().decode(KeyboardSettings.self, from: data) else {
             return .default
         }
@@ -42,32 +46,38 @@ public final class SharedStore: @unchecked Sendable {
     }
 
     public func saveSettings(_ settings: KeyboardSettings) {
-        if let data = try? JSONEncoder().encode(settings) {
+        if let data = try? JSONEncoder().encode(settings), data.count <= maxSettingsBytes {
             userDefaults.set(data, forKey: settingsKey)
         }
     }
 
     public func loadClipboardItems() -> [ClipboardItem] {
         guard let data = userDefaults.data(forKey: clipboardKey),
+              data.count <= maxClipboardBytes,
               let decoded = try? JSONDecoder().decode([ClipboardItem].self, from: data) else {
             return []
         }
-        return decoded
+        return Array(decoded.prefix(maxClipboardCount))
     }
 
     public func saveClipboardItems(_ items: [ClipboardItem]) {
-        if let data = try? JSONEncoder().encode(items) {
+        let capped = Array(items.prefix(maxClipboardCount))
+        if let data = try? JSONEncoder().encode(capped), data.count <= maxClipboardBytes {
             userDefaults.set(data, forKey: clipboardKey)
         }
     }
 
     public func loadLearnedWords() -> Set<String> {
         guard let list = userDefaults.array(forKey: learnedWordsKey) as? [String] else { return [] }
-        return Set(list.prefix(maxLearnedWords).map { $0.lowercased() })
+        return Set(list.prefix(maxLearnedWords).compactMap { raw in
+            guard raw.count >= 1, raw.count <= 48,
+                  !raw.unicodeScalars.contains(where: { $0.value < 0x20 }) else { return nil }
+            return raw.lowercased()
+        })
     }
 
     public func saveLearnedWords(_ words: Set<String>) {
-        let trimmed = Array(words.sorted().prefix(maxLearnedWords))
+        let trimmed = Array(words.filter { $0.count >= 1 && $0.count <= 48 }.sorted().prefix(maxLearnedWords))
         userDefaults.set(trimmed, forKey: learnedWordsKey)
     }
 
