@@ -282,6 +282,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private var lastHapticSliderStep: Int = -1
+    private var settingsDirty: Bool = false
+
+    private func flushPendingSettingsIfNeeded() {
+        guard settingsDirty else { return }
+        settingsDirty = false
+        SharedStore.shared.saveSettings(settings)
+    }
 
     private let softImpactGenerator = UIImpactFeedbackGenerator(style: .soft)
     private let impactGenerator = UIImpactFeedbackGenerator(style: .light)
@@ -334,6 +341,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        flushPendingSettingsIfNeeded()
         var newSettings = SharedStore.shared.loadSettings()
         ensureSettingsActionAccessible(&newSettings)
         // Start on the keys, not on a drawer or page left over from the previous field.
@@ -346,7 +354,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             newSettings.leftSpaceSideKey != settings.leftSpaceSideKey ||
             newSettings.rightSpaceSideKey != settings.rightSpaceSideKey ||
             newSettings.iPadFloatingMode != settings.iPadFloatingMode
-        if newSettings.oneHandedMode != settings.oneHandedMode {
+        if newSettings.oneHandedMode != settings.oneHandedMode ||
+            newSettings.keyboardHeightScale != settings.keyboardHeightScale ||
+            newSettings.numberRowHeightScale != settings.numberRowHeightScale {
             laidOutSize = .zero
         }
         settings = newSettings
@@ -422,6 +432,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        flushPendingSettingsIfNeeded()
         pasteboardWarmupWorkItem?.cancel()
         pasteboardWarmupWorkItem = nil
         dismissModeMenu()
@@ -782,7 +793,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         return settings.showTopBar || !inputModeButton.isHidden
     }
 
-    private func applyHeightConstraint() {
+    private func applyHeightConstraint(forceHostResize: Bool = false) {
         heightWidth = view.bounds.width
         let barVisible = shouldShowTopBar
         // Third-party apps like X and Instagram wrap our view in a rounded glass capsule with zero
@@ -814,6 +825,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             constraint.priority = .init(999)
             constraint.isActive = true
             heightConstraint = constraint
+        }
+        if view.bounds.width > 0 {
+            preferredContentSize = CGSize(width: view.bounds.width, height: targetHeight)
+        }
+        if forceHostResize {
+            view.setNeedsUpdateConstraints()
+            view.setNeedsLayout()
+            inputView?.invalidateIntrinsicContentSize()
+            inputView?.setNeedsLayout()
+            view.superview?.setNeedsLayout()
+            view.layoutIfNeeded()
         }
         applySheetGeometry()
     }
@@ -1094,7 +1116,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let availHeight = bounds.height - verticalGap * CGFloat(rowCount - 1) - 4
         let effectiveRows: CGFloat = hasNumRow ? (CGFloat(rowCount - 1) + numScale) : CGFloat(rowCount)
         let letterRowHeight = max(8.0, min(maxRowHeight, floor(availHeight / max(1.0, effectiveRows))))
-        let numRowHeight = hasNumRow ? max(24.0, round(letterRowHeight * numScale)) : letterRowHeight
+        let numRowHeight = hasNumRow ? max(20.0, round(letterRowHeight * numScale)) : letterRowHeight
 
         if oneHanded == .center || drawerMode != .none {
             oneHandedExpandButton.isHidden = true
@@ -3042,6 +3064,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if drawerMode != .none {
             oneHandedExpandButton.isHidden = true
         } else {
+            flushPendingSettingsIfNeeded()
             laidOutSize = .zero
             keysSurface.setNeedsLayout()
         }
@@ -3053,7 +3076,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .settings: openDrawer = settingsDrawer
         }
         openDrawer?.isHidden = false
-        applyHeightConstraint()
+        applyHeightConstraint(forceHostResize: true)
+        if drawerMode == .none {
+            layoutKeyFrames()
+        }
 
         if drawerMode == .clipboard {
             clipboardStore.reload()
@@ -3343,8 +3369,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidChangeHapticIntensity(_ intensity: Double, persist: Bool) {
         let clamped = min(max(intensity, 0.15), 1.0)
         settings.hapticIntensity = clamped
+        settingsDirty = true
         if persist {
-            SharedStore.shared.saveSettings(settings)
+            flushPendingSettingsIfNeeded()
             settingsDrawerHaptic()
         } else {
             let step = Int(round(clamped * 20))
@@ -3372,19 +3399,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidChangeNumberRowHeightScale(_ scale: Double, persist: Bool) {
         let clamped = min(max(scale, 0.62), 1.0)
         settings.numberRowHeightScale = clamped
-        if persist { SharedStore.shared.saveSettings(settings) }
-        applyHeightConstraint()
+        settingsDirty = true
+        if persist { flushPendingSettingsIfNeeded() }
+        applyHeightConstraint(forceHostResize: true)
         laidOutSize = .zero
         keysSurface.setNeedsLayout()
+        if drawerMode == .none {
+            layoutKeyFrames()
+        }
     }
 
     func settingsDrawerDidChangeKeyboardHeightScale(_ scale: Double, persist: Bool) {
         let clamped = min(max(scale, 0.80), 1.25)
         settings.keyboardHeightScale = clamped
-        if persist { SharedStore.shared.saveSettings(settings) }
-        applyHeightConstraint()
+        settingsDirty = true
+        if persist { flushPendingSettingsIfNeeded() }
+        applyHeightConstraint(forceHostResize: true)
         laidOutSize = .zero
         keysSurface.setNeedsLayout()
+        if drawerMode == .none {
+            layoutKeyFrames()
+        }
     }
 
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool) {

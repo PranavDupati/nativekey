@@ -28,6 +28,27 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidClose()
 }
 
+/// Scroll view subclass that gives immediate touches to sliders and never cancels an active
+/// slider drag (Keyboard Height, Number Row Height, Haptic Intensity) into vertical scrolling.
+private final class DrawerControlScrollView: UIScrollView {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        delaysContentTouches = false
+        canCancelContentTouches = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func touchesShouldCancel(in view: UIView) -> Bool {
+        if view is UISlider || view is UISwitch || view is UISegmentedControl {
+            return false
+        }
+        return super.touchesShouldCancel(in: view)
+    }
+}
+
 /// Clean grouped-inset Liquid Glass quick settings drawer embedded inside the keyboard extension.
 /// Built on shared `DrawerChrome` tokens so alignment, margins, borders, and icon weights match
 /// `ClipboardDrawerView` and `EmojiDrawerView` pixel-for-pixel.
@@ -54,7 +75,7 @@ final class SettingsDrawerView: UIView {
     }
 
     // Typing tab
-    private let typingScrollView = UIScrollView()
+    private let typingScrollView = DrawerControlScrollView()
     private let typingStack = UIStackView()
     private let autocorrectHeader = DrawerSectionHeader(title: "Autocorrect")
     private let autocorrectCard = DrawerGroupedCard()
@@ -79,7 +100,7 @@ final class SettingsDrawerView: UIView {
     private let commaPeriodSwitch = UISwitch()
 
     // Top Bar tab
-    private let topBarScrollView = UIScrollView()
+    private let topBarScrollView = DrawerControlScrollView()
     private let topBarStack = UIStackView()
     private let styleCard = DrawerGroupedCard()
     private let showTopBarSwitch = UISwitch()
@@ -521,9 +542,15 @@ final class SettingsDrawerView: UIView {
             valueLabel?.text = "\(Int(round(val * 100)))%"
             onChange(val, false)
         }, for: .valueChanged)
-        let persistAction = UIAction { [weak slider] _ in
+        let persistAction = UIAction { [weak slider, weak valueLabel] _ in
             guard let slider else { return }
-            onChange(slider.value, true)
+            var val = slider.value
+            if snapToOne && abs(val - 1.0) < 0.025 {
+                val = 1.0
+                slider.value = 1.0
+            }
+            valueLabel?.text = "\(Int(round(val * 100)))%"
+            onChange(val, true)
         }
         slider.addAction(persistAction, for: .touchUpInside)
         slider.addAction(persistAction, for: .touchUpOutside)
