@@ -1812,6 +1812,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         fade.fromValue = swipeTrailLayer.opacity
         fade.toValue = 0.0
         fade.duration = 0.18
+        fade.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         swipeTrailLayer.add(fade, forKey: "fadeTrail")
         swipeTrailLayer.opacity = 0
         CATransaction.commit()

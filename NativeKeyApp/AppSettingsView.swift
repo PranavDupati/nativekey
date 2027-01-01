@@ -4,7 +4,7 @@ struct AppSettingsView: View {
     @EnvironmentObject private var viewModel: AppViewModel
 
     private var appVersion: String {
-        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0.0"
+        let short = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.1"
         return short
     }
 

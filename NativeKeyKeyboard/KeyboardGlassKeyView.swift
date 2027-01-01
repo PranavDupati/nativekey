@@ -24,12 +24,14 @@ final class KeyboardGlassKeyView: UIView {
     private var isReleaseAnimating: Bool = false
     private static let pressedTransform = CGAffineTransform(scaleX: 0.96, y: 0.96)
     private static let releaseAnimKey = "rk"
+    private static let adaptiveFrameRate = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
     private static let releaseScaleAnimation: CABasicAnimation = {
         let anim = CABasicAnimation(keyPath: "transform.scale")
         anim.fromValue = 0.96
         anim.toValue = 1.0
         anim.duration = 0.065
         anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        anim.preferredFrameRateRange = adaptiveFrameRate
         return anim
     }()
 
