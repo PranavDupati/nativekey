@@ -1150,7 +1150,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
 
         for idx in 0..<touchCount {
-            let touch = orderedTouches?[idx] ?? touches.first!
+            guard let touch = orderedTouches?[idx] ?? touches.first else { continue }
             // Two-thumb rollover: whatever the earlier fingers mean is typed BEFORE the new key,
             // so fast overlapping taps, flicks, swipes and deletes never reorder.
             let pendingCount = activeSessions.count
@@ -1407,7 +1407,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let touchCount = touches.count
         let orderedTouches = touchCount == 1 ? nil : touches.sorted(by: { $0.timestamp < $1.timestamp })
         for idx in 0..<touchCount {
-            let touch = orderedTouches?[idx] ?? touches.first!
+            guard let touch = orderedTouches?[idx] ?? touches.first else { continue }
             guard let session = activeSessions.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
             if !session.committed {
                 finish(session, at: touch.location(in: keysSurface))
@@ -1730,7 +1730,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let mid = CGPoint(x: (points[i - 1].x + points[i].x) / 2, y: (points[i - 1].y + points[i].y) / 2)
             path.addQuadCurve(to: mid, controlPoint: points[i - 1])
         }
-        path.addLine(to: points.last!)
+        if let lastPt = points.last {
+            path.addLine(to: lastPt)
+        }
         swipeTrailLayer.removeAnimation(forKey: "fadeTrail")
         swipeTrailLayer.path = path.cgPath
         swipeTrailLayer.opacity = 1.0

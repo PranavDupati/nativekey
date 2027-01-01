@@ -50,9 +50,16 @@ final class SettingsDrawerView: UIView {
     private let intensityControl = UISegmentedControl(items: AutocorrectIntensity.allCases.map(\.title))
     private let behaviorHeader = DrawerSectionHeader(title: "Typing & Feel")
     private let behaviorCard = DrawerGroupedCard()
-    private let oneHandedControl = UISegmentedControl(items: OneHandedMode.allCases.map {
-        UIImage(systemName: $0.systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)) ?? UIImage()
-    })
+    private let oneHandedControl: UISegmentedControl = {
+        let items: [Any] = OneHandedMode.allCases.map { mode in
+            if let img = UIImage(systemName: mode.systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)) {
+                img.accessibilityLabel = mode.title
+                return img
+            }
+            return mode.title
+        }
+        return UISegmentedControl(items: items)
+    }()
     private let autoCapSwitch = UISwitch()
     private let doubleSpaceSwitch = UISwitch()
     private let keyPopupSwitch = UISwitch()

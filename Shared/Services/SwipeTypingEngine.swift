@@ -601,7 +601,7 @@ public final class SwipeTypingEngine: Sendable {
         // Simplify slightly so micro-jitter doesn't produce fake corners.
         var simplified: [SIMD2<Float>] = [pts[0]]
         for i in 1..<(pts.count - 1) {
-            if simd_distance(simplified.last!, pts[i]) >= minSegment {
+            if let last = simplified.last, simd_distance(last, pts[i]) >= minSegment {
                 simplified.append(pts[i])
             }
         }
