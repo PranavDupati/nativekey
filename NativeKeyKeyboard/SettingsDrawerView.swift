@@ -35,6 +35,9 @@ final class SettingsDrawerView: UIView {
     weak var delegate: SettingsDrawerDelegate?
 
     private let headerLabel = UILabel()
+    private let titleGlass = DrawerGlassCapsule()
+    private let tabsGlass = DrawerGlassCapsule()
+    private let closeGlass = DrawerGlassCapsule()
     private let sectionTabs = UISegmentedControl(items: ["Typing", "Top Bar"])
     private let scrollContainer = DrawerScrollEdgeContainer(
         topClearHeight: DrawerMetrics.topInset + DrawerMetrics.headerHeight - 2,
@@ -115,17 +118,24 @@ final class SettingsDrawerView: UIView {
         addSubview(headerBar)
 
         headerLabel.text = "Settings"
-        headerLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        headerLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
         headerLabel.translatesAutoresizingMaskIntoConstraints = false
-        headerBar.addSubview(headerLabel)
+        titleGlass.contentView.addSubview(headerLabel)
+        headerBar.addSubview(titleGlass)
 
         sectionTabs.selectedSegmentIndex = 0
+        sectionTabs.backgroundColor = .clear
+        sectionTabs.setBackgroundImage(UIImage(), for: .normal, barMetrics: .default)
+        sectionTabs.setDividerImage(UIImage(), forLeftSegmentState: .normal, rightSegmentState: .normal, barMetrics: .default)
         sectionTabs.translatesAutoresizingMaskIntoConstraints = false
         sectionTabs.addAction(UIAction { [weak self] _ in
             self?.applySelectedTab()
         }, for: .valueChanged)
-        headerBar.addSubview(sectionTabs)
-        headerBar.addSubview(closeButton)
+        tabsGlass.contentView.addSubview(sectionTabs)
+        headerBar.addSubview(tabsGlass)
+
+        closeGlass.contentView.addSubview(closeButton)
+        headerBar.addSubview(closeGlass)
 
         let topContentInset = DrawerMetrics.topInset + DrawerMetrics.headerHeight + DrawerMetrics.headerBottomSpacing
         DrawerScrollEdgeContainer.configureSoftEdges(on: typingScrollView, topInset: topContentInset, bottomInset: 14)
@@ -144,16 +154,31 @@ final class SettingsDrawerView: UIView {
             headerBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
             headerBar.heightAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
 
-            headerLabel.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor, constant: 2),
-            headerLabel.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            titleGlass.leadingAnchor.constraint(equalTo: headerBar.leadingAnchor),
+            titleGlass.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            titleGlass.heightAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
 
-            sectionTabs.centerXAnchor.constraint(equalTo: headerBar.centerXAnchor),
-            sectionTabs.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
-            sectionTabs.widthAnchor.constraint(equalToConstant: 152),
+            headerLabel.leadingAnchor.constraint(equalTo: titleGlass.contentView.leadingAnchor, constant: 12),
+            headerLabel.trailingAnchor.constraint(equalTo: titleGlass.contentView.trailingAnchor, constant: -12),
+            headerLabel.centerYAnchor.constraint(equalTo: titleGlass.contentView.centerYAnchor),
+
+            tabsGlass.centerXAnchor.constraint(equalTo: headerBar.centerXAnchor),
+            tabsGlass.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            tabsGlass.widthAnchor.constraint(equalToConstant: 156),
+            tabsGlass.heightAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
+
+            sectionTabs.leadingAnchor.constraint(equalTo: tabsGlass.contentView.leadingAnchor, constant: 2),
+            sectionTabs.trailingAnchor.constraint(equalTo: tabsGlass.contentView.trailingAnchor, constant: -2),
+            sectionTabs.centerYAnchor.constraint(equalTo: tabsGlass.contentView.centerYAnchor),
             sectionTabs.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight),
 
-            closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
-            closeButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            closeGlass.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
+            closeGlass.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
+            closeGlass.widthAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
+            closeGlass.heightAnchor.constraint(equalToConstant: DrawerMetrics.headerHeight),
+
+            closeButton.centerXAnchor.constraint(equalTo: closeGlass.contentView.centerXAnchor),
+            closeButton.centerYAnchor.constraint(equalTo: closeGlass.contentView.centerYAnchor),
 
             typingStack.topAnchor.constraint(equalTo: typingScrollView.contentLayoutGuide.topAnchor),
             typingStack.leadingAnchor.constraint(equalTo: typingScrollView.contentLayoutGuide.leadingAnchor, constant: DrawerMetrics.horizontalInset),
@@ -527,8 +552,12 @@ final class SettingsDrawerView: UIView {
         let palette = DrawerPalette.resolve(isDark: isDark)
 
         scrollContainer.applyTheme(isDark: isDark)
+        titleGlass.applyTheme(isDark: isDark)
+        tabsGlass.applyTheme(isDark: isDark)
+        closeGlass.applyTheme(isDark: isDark)
         headerLabel.textColor = palette.primaryText
         closeButton.apply(palette: palette)
+        closeButton.configuration?.background.backgroundColor = .clear
         autocorrectHeader.apply(palette: palette)
         autocorrectCard.apply(palette: palette)
         behaviorHeader.apply(palette: palette)

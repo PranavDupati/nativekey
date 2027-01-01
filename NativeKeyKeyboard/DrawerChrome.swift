@@ -209,9 +209,79 @@ final class DrawerSectionHeader: UIView {
     }
 }
 
-/// Hosts a scrollable drawer view underneath floating chrome with iOS 26/27 progressive
-/// scroll-edge blur (`UIScrollEdgeEffect.Style.soft`) and a smooth feathered alpha mask
-/// so scrolled rows dissolve directly into the host Liquid Glass sheet with zero seams.
+/// Floating iOS 26/27 Liquid Glass capsule matching the App Library search pill:
+/// genuine `UIGlassEffect(style: .regular)` lens with crisp specular rim and soft elevation.
+final class DrawerGlassCapsule: UIView {
+    private let glassView = UIVisualEffectView(effect: nil)
+    let contentView: UIView
+
+    init(cornerRadius: CGFloat? = nil) {
+        self.contentView = glassView.contentView
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOffset = CGSize(width: 0, height: 3)
+        layer.shadowRadius = 10
+        layer.shadowOpacity = 0.22
+
+        glassView.translatesAutoresizingMaskIntoConstraints = false
+        glassView.layer.cornerCurve = .continuous
+        if let cornerRadius {
+            glassView.layer.cornerRadius = cornerRadius
+        }
+        glassView.clipsToBounds = true
+        glassView.layer.borderWidth = 0.6
+        addSubview(glassView)
+
+        NSLayoutConstraint.activate([
+            glassView.topAnchor.constraint(equalTo: topAnchor),
+            glassView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            glassView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            glassView.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let r = bounds.height * 0.5
+        glassView.layer.cornerRadius = r
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: r).cgPath
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let padX = max(0, (44 - bounds.width) * 0.5)
+        let padY = max(0, (44 - bounds.height) * 0.5)
+        return bounds.insetBy(dx: -padX, dy: -padY).contains(point)
+    }
+
+    func applyTheme(isDark: Bool) {
+        if UIAccessibility.isReduceTransparencyEnabled {
+            glassView.effect = UIBlurEffect(style: isDark ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+        } else if #available(iOS 26.0, *) {
+            let glass = UIGlassEffect(style: .regular)
+            glass.isInteractive = true
+            glass.tintColor = isDark
+                ? UIColor(white: 0.16, alpha: 0.24)
+                : UIColor(white: 0.98, alpha: 0.30)
+            glassView.effect = glass
+        } else {
+            glassView.effect = UIBlurEffect(style: isDark ? .systemThinMaterialDark : .systemThinMaterialLight)
+        }
+        glassView.layer.borderColor = isDark
+            ? UIColor.white.withAlphaComponent(0.28).cgColor
+            : UIColor.white.withAlphaComponent(0.80).cgColor
+        layer.shadowOpacity = isDark ? 0.30 : 0.14
+    }
+}
+
+/// Hosts a scrollable drawer view underneath floating Liquid Glass capsules with iOS 26/27
+/// progressive scroll-edge blur (`UIScrollEdgeEffect.Style.soft`) and a gentle feathered fade
+/// so blurred rows remain subtly visible behind the glass lenses (like App Library) with zero seams.
 final class DrawerScrollEdgeContainer: UIView {
     private let scrollHost = UIView()
     private let fadeMask = CAGradientLayer()
@@ -260,8 +330,7 @@ final class DrawerScrollEdgeContainer: UIView {
     }
 
     func applyTheme(isDark: Bool) {
-        // The fade mask + native UIScrollEdgeEffect blend straight into iOS 26/27 Liquid Glass
-        // with no overlaid material rectangle or sharp horizontal seam above the header.
+        // Native UIScrollEdgeEffect handles progressive blur directly on scrolled content.
     }
 
     func installScrollView(_ scrollView: UIScrollView) {
@@ -280,25 +349,26 @@ final class DrawerScrollEdgeContainer: UIView {
         let h = bounds.height
         guard h > 1 else { return }
 
+        // Keep blurred rows softly visible right behind the floating Liquid Glass header
+        // capsules (matching App Library), dissolving cleanly only at the very top/bottom edges.
         fadeMask.frame = bounds
-        let pClear = max(0, min(0.4, (topClearHeight - 10) / h))
-        let pMid = max(pClear, min(0.6, (topClearHeight + topFadeHeight * 0.25) / h))
-        let pFull = max(pMid, min(0.75, (topClearHeight + topFadeHeight * 0.85) / h))
+        let pTopMid = max(0.02, min(0.28, (topClearHeight * 0.55) / h))
+        let pFull = max(pTopMid, min(0.55, (topClearHeight + topFadeHeight) / h))
         let pBotStart = max(pFull, min(1.0, (h - bottomFadeHeight) / h))
 
         fadeMask.colors = [
             UIColor.clear.cgColor,
-            UIColor.white.withAlphaComponent(0.32).cgColor,
+            UIColor.white.withAlphaComponent(0.62).cgColor,
             UIColor.white.cgColor,
             UIColor.white.cgColor,
-            UIColor.white.withAlphaComponent(0.20).cgColor
+            UIColor.white.withAlphaComponent(0.28).cgColor
         ]
         fadeMask.locations = [
-            NSNumber(value: Double(pClear)),
-            NSNumber(value: Double(pMid)),
+            0.0,
+            NSNumber(value: Double(pTopMid)),
             NSNumber(value: Double(pFull)),
             NSNumber(value: Double(pBotStart)),
-            NSNumber(value: 1.0)
+            1.0
         ]
     }
 }
