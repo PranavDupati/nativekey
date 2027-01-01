@@ -36,6 +36,8 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
     }
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let emptyLabel = UILabel()
+    private var tableTopWithStatus: NSLayoutConstraint?
+    private var tableTopNoStatus: NSLayoutConstraint?
 
     private var items: [ClipboardItem] = []
     private var isDarkTheme: Bool = true
@@ -99,6 +101,11 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(emptyLabel)
 
+        let topWithStatus = tableView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 6)
+        let topNoStatus = tableView.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: 6)
+        tableTopWithStatus = topWithStatus
+        tableTopNoStatus = topNoStatus
+
         NSLayoutConstraint.activate([
             headerBar.topAnchor.constraint(equalTo: topAnchor, constant: DrawerMetrics.topInset),
             headerBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
@@ -123,7 +130,7 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
             statusLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset + 2),
             statusLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(DrawerMetrics.horizontalInset + 2)),
 
-            tableView.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 6),
+            topNoStatus,
             tableView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset - 4),
             tableView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -(DrawerMetrics.horizontalInset - 4)),
             tableView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DrawerMetrics.bottomInset),
@@ -151,12 +158,20 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
         if let statusMessage {
             statusLabel.text = statusMessage
             statusLabel.textColor = isDark ? UIColor.systemYellow.withAlphaComponent(0.92) : UIColor.systemOrange
+            statusLabel.isHidden = false
+            tableTopNoStatus?.isActive = false
+            tableTopWithStatus?.isActive = true
         } else if !hasFullAccess {
             statusLabel.text = "Allow Full Access in Settings to read iOS clipboard."
             statusLabel.textColor = palette.secondaryText
+            statusLabel.isHidden = false
+            tableTopNoStatus?.isActive = false
+            tableTopWithStatus?.isActive = true
         } else {
-            statusLabel.text = "On-device only · Tap any clip to insert"
-            statusLabel.textColor = palette.secondaryText
+            statusLabel.text = nil
+            statusLabel.isHidden = true
+            tableTopWithStatus?.isActive = false
+            tableTopNoStatus?.isActive = true
         }
 
         emptyLabel.text = hasFullAccess
