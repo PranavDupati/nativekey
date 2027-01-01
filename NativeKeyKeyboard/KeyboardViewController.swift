@@ -317,7 +317,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
-        autocorrectEngine?.clearSessionIgnores()
         spellCheckCache.removeAll(keepingCapacity: false)
     }
 
@@ -881,11 +880,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let safeLeft = sheetContainer.safeAreaInsets.left
         let safeRight = sheetContainer.safeAreaInsets.right
         let usableWidth = bounds.width - safeLeft - safeRight - sidePadding * 2
-        // Guard against transient oversized host heights (e.g. Spotlight opening frame)
-        // that would otherwise inflate rows and clip Row 4 off the bottom of the keyboard.
-        let viewAvailable = view.bounds.height - topBarContainer.frame.maxY - 4
-        let effectiveHeight = (viewAvailable > 10) ? min(bounds.height, viewAvailable) : bounds.height
-        let rawRowHeight = floor((effectiveHeight - verticalGap * CGFloat(rowCount - 1) - 4) / CGFloat(rowCount))
+        let rawRowHeight = floor((bounds.height - verticalGap * CGFloat(rowCount - 1) - 4) / CGFloat(rowCount))
         let maxRowHeight: CGFloat = useFullPadLayout ? 74.0 : 46.0
         let rowHeight = max(8.0, min(maxRowHeight, rawRowHeight))
 
@@ -1461,11 +1456,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func commitTap(for session: TouchSession) {
         let key = session.currentKey
         if key.spec.kind != .shift {
-            // A letter tapped right after a swiped word starts a new word.
-            if let word = swipedWord, case .character(let text) = key.spec.kind, text.first?.isLetter == true,
-               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true {
-                insertText(" ")
-            }
+            if case .character(let text) = key.spec.kind { separateFromSwipedWord(text) }
             swipedWord = nil
         }
         // Only two Shift taps in a row mean Caps Lock, not Shift, letter, Shift.
@@ -1513,6 +1504,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         case .modeSwitch(let target, _):
             showPage(target)
+        }
+    }
+
+    /// A letter tapped right after a swiped word starts a new word.
+    private func separateFromSwipedWord(_ text: String) {
+        if let word = swipedWord, text.first?.isLetter == true,
+           textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true {
+            insertText(" ")
         }
     }
 
@@ -1759,7 +1758,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if text != "\n" { lastLocalMutationTime = CACurrentMediaTime() }
         textDocumentProxy.insertText(text)
         guard let original = pre.context else {
-            if cachedHasSelection { shadowDocumentID = nil } // Read the host again once the selection is gone.
+            if cachedHasSelection {
+                shadowDocumentID = nil // Read the host again once the selection is gone.
+            } else if let docID = safeDocumentID(of: textDocumentProxy) {
+                // A host that reports no text still needs the next swiped word to know this one.
+                syncShadowBefore((shadowDocumentID == docID ? shadowBefore : "") + text, document: docID)
+            }
             resetEditingState()
             return
         }
@@ -2356,6 +2360,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func insertAlternate(_ text: String) {
         dismissAlternatives()
+        separateFromSwipedWord(text)
         insertKeyText(text)
         typedOnPage = currentPage != .letters
         if shiftState == .shifted { setShiftStateInPlace(.lowercase) }
