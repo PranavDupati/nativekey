@@ -1,19 +1,9 @@
 import SwiftUI
-#if canImport(UIKit)
-import UIKit
-#endif
 
 struct LiveTestView: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @State private var realInputText = ""
-    @State private var lastHapticStep: Int = -1
     @FocusState private var isRealFieldFocused: Bool
-
-    #if canImport(UIKit)
-    private let softHapticGenerator = UIImpactFeedbackGenerator(style: .soft)
-    private let lightHapticGenerator = UIImpactFeedbackGenerator(style: .light)
-    private let mediumHapticGenerator = UIImpactFeedbackGenerator(style: .medium)
-    #endif
 
     private let quickPrompts = [
         "Pull down Q → 1",
@@ -68,51 +58,6 @@ struct LiveTestView: View {
                                 )
                         }
                     }
-
-                    // Interactive haptic intensity demo card
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text("Haptic Intensity")
-                                .font(.subheadline.weight(.semibold))
-                            Spacer()
-                            Text("\(Int(round(viewModel.settings.hapticIntensity * 100)))%")
-                                .font(.caption.monospacedDigit().weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-
-                        if !SharedStore.shared.isUsingAppGroup {
-                            Text("Preview only — adjust live in Keyboard Settings (hold 123).")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-
-                        Slider(value: $viewModel.settings.hapticIntensity, in: 0.15...1.0)
-                            .onChange(of: viewModel.settings.hapticIntensity) { _, newValue in
-                                let step = Int(round(newValue * 20))
-                                if step != lastHapticStep {
-                                    lastHapticStep = step
-                                    playDemoHaptic(newValue)
-                                }
-                            }
-
-                        Button {
-                            isRealFieldFocused = true
-                            playDemoHaptic(viewModel.settings.hapticIntensity)
-                        } label: {
-                            Label("Test on Keyboard", systemImage: "keyboard")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 8)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .buttonBorderShape(.capsule)
-                    }
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(Color(.secondarySystemGroupedBackground))
-                    )
-                    .padding(.top, 4)
                 }
                 .padding()
             }
@@ -120,11 +65,6 @@ struct LiveTestView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Try")
             .onAppear {
-                #if canImport(UIKit)
-                softHapticGenerator.prepare()
-                lightHapticGenerator.prepare()
-                mediumHapticGenerator.prepare()
-                #endif
                 if viewModel.preferLiveKeyboardTest {
                     viewModel.preferLiveKeyboardTest = false
                     isRealFieldFocused = true
@@ -137,20 +77,5 @@ struct LiveTestView: View {
                 }
             }
         }
-    }
-
-    private func playDemoHaptic(_ intensity: Double) {
-        #if canImport(UIKit)
-        let level = min(1.0, max(0.15, intensity))
-        let generator: UIImpactFeedbackGenerator
-        if level < 0.40 {
-            generator = softHapticGenerator
-        } else if level > 0.72 {
-            generator = mediumHapticGenerator
-        } else {
-            generator = lightHapticGenerator
-        }
-        generator.impactOccurred(intensity: CGFloat(level))
-        #endif
     }
 }
