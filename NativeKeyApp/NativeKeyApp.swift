@@ -4,7 +4,6 @@ import Combine
 enum AppTab: Hashable {
     case home
     case tryKeyboard
-    case settings
 }
 
 @main

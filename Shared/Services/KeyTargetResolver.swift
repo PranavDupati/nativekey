@@ -54,22 +54,25 @@ public enum KeyTargetResolver {
         // Non-letter keys always stay strictly geometric.
         guard letterIndices[geometricIdx] >= 0, keyWidth > 12 else { return geometricIdx }
 
-        // 2. If the touch landed solidly inside the central 72% of the keycap, trust geometry 100%.
+        // 2. If the touch landed solidly inside the central 64% of the keycap, trust geometry 100%.
+        //    Outer 18% border bands resize dynamically using next-letter language probabilities
+        //    (CHI 2010 Gunawardana, Paek & Meek) so fast thumb drift still lands on the intended key.
         let cell = hitRects[geometricIdx]
-        if cell.insetBy(dx: keyWidth * 0.14, dy: cell.height * 0.14).contains(point) {
+        if cell.insetBy(dx: keyWidth * 0.18, dy: cell.height * 0.18).contains(point) {
             return geometricIdx
         }
-        // Computing priors scans the dictionary, so only do it for an ambiguous touch.
+        // Computing priors scans the compact CSR bucket, only called for ambiguous border taps.
         guard let priors = nextLetterPriors(), priors.count == 26 else { return geometricIdx }
 
-        // 3. Ambiguous border tap: Bayesian posterior combining bivariate Gaussian touch model
-        //    with log next-letter probability from the 25,000-word SymSpell dictionary.
-        let sigmaX = max(10.0, Float(keyWidth) * 0.44)
-        let sigmaY = max(12.0, Float(cell.height) * 0.44)
+        // 3. Ambiguous border tap: elliptical bivariate Gaussian touch model (wider horizontally
+        //    to match natural thumb landing error, tighter vertically across rows) combined with
+        //    log next-letter probability from the 25,000-word SymSpell dictionary.
+        let sigmaX = max(11.0, Float(keyWidth) * 0.48)
+        let sigmaY = max(10.0, Float(cell.height) * 0.40)
         let inv2SigmaX2 = 1.0 / (2.0 * sigmaX * sigmaX)
         let inv2SigmaY2 = 1.0 / (2.0 * sigmaY * sigmaY)
-        let maxSearchDistSq = (keyWidth * 1.15) * (keyWidth * 1.15)
-        let priorWeight: Float = 0.28
+        let maxSearchDistSq = (keyWidth * 1.25) * (keyWidth * 1.25)
+        let priorWeight: Float = 0.40
 
         var bestIdx = geometricIdx
         var bestScore: Float = -.greatestFiniteMagnitude
@@ -81,7 +84,7 @@ public enum KeyTargetResolver {
             let dx = point.x - c.x
             let dy = point.y - c.y
             let d2 = dx * dx + dy * dy
-            guard abs(dy) <= cell.height, d2 <= maxSearchDistSq else { continue }
+            guard abs(dy) <= cell.height * 0.90, d2 <= maxSearchDistSq else { continue }
 
             let fx = Float(dx)
             let fy = Float(dy)

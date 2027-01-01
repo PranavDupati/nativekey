@@ -134,7 +134,31 @@ struct HomeView: View {
                     Text("Features")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("This build keeps app and keyboard settings separate. To change live options, hold the top bar or 123 inside nativekey.")
+                        Text("Configure all live options inside nativekey by holding the top bar or 123.")
+                    }
+                }
+
+                // Privacy & Credits
+                Section {
+                    NavigationLink {
+                        SetupPrivacyView()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "lock.shield")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 28, height: 28)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                        .fill(Color.accentColor.opacity(0.12))
+                                )
+                            Text("Privacy & Credits")
+                                .font(.subheadline.weight(.medium))
+                            Spacer()
+                            Text("100% offline")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
             }

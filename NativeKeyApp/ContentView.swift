@@ -16,12 +16,6 @@ struct ContentView: View {
                     Label("Try", systemImage: "keyboard")
                 }
                 .tag(AppTab.tryKeyboard)
-
-            AppSettingsView()
-                .tabItem {
-                    Label("Settings", systemImage: "gearshape")
-                }
-                .tag(AppTab.settings)
         }
     }
 }
