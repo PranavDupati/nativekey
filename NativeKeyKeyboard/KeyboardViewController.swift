@@ -1251,7 +1251,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             // including promoting out of `.flick` so vertical swipes like Q→A→S NEVER insert digits,
             // while raising the threshold so fast thumb glides during 60–90 WPM typing never drop letters.
             let rowHeight = max(36.0, session.initialKey.bounds.height)
-            let swipeStartThreshold = max(44.0, averageLetterKeyWidth * 1.18)
+            let swipeStartThreshold = max(34.0, averageLetterKeyWidth * 0.98)
             let flickMaxLateral = max(13.0, averageLetterKeyWidth * 0.36)
             let flickMaxDrop = rowHeight * 0.92
             let hoveredKey = nearestKey(to: point)

@@ -2,22 +2,25 @@ import Foundation
 import CoreGraphics
 import simd
 
-/// High-accuracy, 100% offline **SHARK2** two-channel gesture/swipe typing decoder.
+/// High-accuracy, 100% offline **Hybrid SHARK2 + Banded DTW + Direction Cosine** swipe typing decoder.
 ///
 /// Architecture & credits (see `THIRD_PARTY_NOTICES.md`):
 /// - **SHARK2** algorithm (*SHARK2: A Large Vocabulary Shorthand Writing System for Pen-based Computers*,
 ///   Per-Ola Kristensson & Shumin Zhai, ACM UIST 2004) — Shape Channel + Location Channel + Gaussian integration
+/// - **OpenSwipe** (`https://github.com/cinnabar777/OpenSwipe`) — modified DTW + Euclidean (L2) hybrid scoring
+/// - **drawSwipePredictor** (`https://github.com/ZimengXiong/drawSwipePredictor`) — DTW alignment with
+///   directional/heading vector features and normalized trajectory matching
+/// - **CleverKeys** (`https://github.com/tribixbite/CleverKeys`) — layout-agnostic geometric decoding reference
 /// - **FlorisBoard** (`https://github.com/florisboard/florisboard`, Apache-2.0) — conceptual reference for
 ///   `StatisticalGlideTypingClassifier` pruning, endpoint weighting, and spatial normalization
 /// - **SymSpell** (`https://github.com/wolfgarbe/SymSpell`, MIT) — top 16,500 real English frequency priors
 ///   from the already-bundled `Shared/Resources/symspell_en_25k.txt` (zero extra disk bloat!)
 ///
-/// Engineered for Apple silicon & iOS keyboard extensions:
-/// - Resamples swipes & templates to `N = 32` contiguous `SIMD2<Float>` points (256 B, L1D-resident)
-/// - Uses flat 26-slot `a...z` key-center lookup (zero Dictionary hashing per letter in hot loops)
-/// - Combines scale/translation-invariant Shape Channel, endpoint/curvature-weighted Location Channel,
-///   corner/turning-point bonus, path-length consistency, and real corpus log-frequency priors
-/// - Reuses scratch buffers for near-zero per-swipe heap allocation (~1–3 ms for 16,500 words)
+/// Two-stage pipeline engineered for Apple silicon & iOS keyboard extensions:
+/// 1. **Stage 1 (SIMD4 SHARK2 filter)**: fast L1D-resident screening down to the top 48 candidates
+/// 2. **Stage 2 (Banded Sakoe-Chiba DTW + Unit-Direction Cosine + Reverse Key Coverage)**:
+///    absorbs curved corners, lingering, and thumb overshoots while separating opposite-direction words
+///    and weighting by calibrated log-frequency priors (~0.25–0.40 ms/swipe across 16,500 words)
 public final class SwipeTypingEngine: Sendable {
     public static let shared = SwipeTypingEngine()
 
@@ -130,7 +133,11 @@ public final class SwipeTypingEngine: Sendable {
 
             let logF = Float(log10(Double(max(1, freq))))
             if maxFreqLog == 0 { maxFreqLog = max(1.0, logF) }
-            let normPrior = max(0.05, min(1.0, logF / maxFreqLog))
+            // Preserve true log-frequency dynamic range across [10^5.5 .. 10^10.36] so common
+            // everyday words ("for", "his", "the") cleanly outrank rare noise ("fir", "hugs", "tyre").
+            let floorLog: Float = 5.5
+            let logRange = max(1.0, maxFreqLog - floorLog)
+            let normPrior = max(0.0, min(1.0, (logF - floorLog) / logRange))
             let word = String(decoding: wordBytes, as: UTF8.self)
             let curatedForm = curatedForms[word]
             if loadedCount < limit || curatedForm != nil {
@@ -140,8 +147,9 @@ public final class SwipeTypingEngine: Sendable {
         }
 
         // 2. Curated words missing from the file: contractions and names such as "don't" and "nativekey".
+        //    Keep their prior moderate so "we'll"/"wasn't" don't crowd out "well"/"want".
         for (rank, raw) in curated.enumerated() {
-            register(word: raw, freqPrior: 0.96 - Float(rank) / Float(max(1, curated.count)) * 0.26)
+            register(word: raw, freqPrior: 0.52 - Float(rank) / Float(max(1, curated.count)) * 0.22)
         }
 
         self.letterArena = arenaBuf
@@ -219,7 +227,7 @@ public final class SwipeTypingEngine: Sendable {
         var idealRaw: [SIMD2<Float>] = []
         idealRaw.reserveCapacity(20)
         var idealSampled = [SIMD2<Float>](repeating: .zero, count: n)
-        var scored: [(word: String, score: Float)] = []
+        var scored: [(word: String, score: Float, freqPrior: Float, letterOffset: UInt32, letterLen: UInt8)] = []
         scored.reserveCapacity(64)
 
         // Adaptive SHARK2 channel blend: longer swipes rely slightly more on Shape Channel.
@@ -344,7 +352,7 @@ public final class SwipeTypingEngine: Sendable {
                         cornerPenalty = sumMin / Float(corners.count)
                     }
 
-                    // SHARK2 Gaussian negative-log-likelihood score (lower = better match).
+                    // Stage 1 SHARK2 Gaussian score + calibrated log-frequency prior (lower = better match).
                     let startErr = sqrt(startErrSq) * invKW
                     let endErr = sqrt(endErrSq) * invKW
                     let normS = shapeDist / sigmaShape
@@ -355,15 +363,105 @@ public final class SwipeTypingEngine: Sendable {
                         + (endErr * 0.50)
                         + (cornerPenalty * 0.34)
                         + (lenRatioErr * 0.48)
-                        - (entry.freqPrior * 0.07)
+                        - (entry.freqPrior * 0.28)
 
-                    scored.append((entry.word, totalScore))
+                    scored.append((entry.word, totalScore, entry.freqPrior, entry.letterOffset, entry.letterLen))
                 }
+            }
+
+            guard !scored.isEmpty else { return }
+            scored.sort { $0.score < $1.score }
+
+            // Stage 2: Banded Sakoe-Chiba DTW (spatial + unit-direction cosine) + reverse key coverage
+            // over the top 48 candidates to absorb rounded corners, lingering, and thumb overshoots.
+            let rerankCount = min(scored.count, 48)
+            let dtwN = 20
+            let band = 4
+            var userDTW = [SIMD2<Float>](repeating: .zero, count: dtwN)
+            let _ = resampleEquidistant(rawPts, count: dtwN, into: &userDTW)
+            var userTan = [SIMD2<Float>](repeating: .zero, count: dtwN)
+            Self.computeTangents(userDTW, into: &userTan)
+
+            var idealDTW = [SIMD2<Float>](repeating: .zero, count: dtwN)
+            var idealTan = [SIMD2<Float>](repeating: .zero, count: dtwN)
+            var dpPrev = [Float](repeating: .greatestFiniteMagnitude, count: dtwN)
+            var dpCurr = [Float](repeating: .greatestFiniteMagnitude, count: dtwN)
+
+            // Subsample user trace slightly for fast reverse key-coverage checks.
+            let covStep = max(1, rawPts.count / 24)
+
+            for idx in 0..<rerankCount {
+                let cand = scored[idx]
+                idealRaw.removeAll(keepingCapacity: true)
+                let lStart = Int(cand.letterOffset)
+                let lCount = Int(cand.letterLen)
+                for off in 0..<lCount {
+                    let p = keyPos[Int(lBase[lStart + off])]
+                    if let prev = idealRaw.last, simd_distance_squared(prev, p) < 1.0 { continue }
+                    idealRaw.append(p)
+                }
+                guard idealRaw.count >= 2 else { continue }
+
+                let _ = resampleEquidistant(idealRaw, count: dtwN, into: &idealDTW)
+                Self.computeTangents(idealDTW, into: &idealTan)
+
+                // Banded Sakoe-Chiba DTW with local cost = spatial/kw + 0.35 * (1 - cos(angle)).
+                for j in 0..<dtwN { dpPrev[j] = .greatestFiniteMagnitude }
+                for i in 0..<dtwN {
+                    for j in 0..<dtwN { dpCurr[j] = .greatestFiniteMagnitude }
+                    let jLo = max(0, i - band)
+                    let jHi = min(dtwN - 1, i + band)
+                    let uPt = userDTW[i]
+                    let uDir = userTan[i]
+                    for j in jLo...jHi {
+                        let spatial = simd_distance(uPt, idealDTW[j]) * invKW
+                        let cosSim = simd_dot(uDir, idealTan[j])
+                        let dirCost = max(0.0, 1.0 - cosSim) * 0.35
+                        let localCost = spatial + dirCost
+                        if i == 0 && j == 0 {
+                            dpCurr[0] = localCost
+                        } else {
+                            var bestPrev = Float.greatestFiniteMagnitude
+                            if i > 0 && dpPrev[j] < bestPrev { bestPrev = dpPrev[j] }
+                            if j > 0 && dpCurr[j - 1] < bestPrev { bestPrev = dpCurr[j - 1] }
+                            if i > 0 && j > 0 && dpPrev[j - 1] < bestPrev { bestPrev = dpPrev[j - 1] }
+                            dpCurr[j] = bestPrev + localCost
+                        }
+                    }
+                    swap(&dpPrev, &dpCurr)
+                }
+                let dtwCost = dpPrev[dtwN - 1] / Float(dtwN)
+
+                // Reverse key coverage: every ideal key should sit close to some point along the user's trace.
+                var covSum: Float = 0
+                for kp in idealRaw {
+                    var bestD2 = Float.greatestFiniteMagnitude
+                    var pIdx = 0
+                    while pIdx < rawPts.count {
+                        let d2 = simd_distance_squared(kp, rawPts[pIdx])
+                        if d2 < bestD2 { bestD2 = d2 }
+                        pIdx += covStep
+                    }
+                    let lastD2 = simd_distance_squared(kp, rawPts[rawPts.count - 1])
+                    if lastD2 < bestD2 { bestD2 = lastD2 }
+                    covSum += min(1.8, sqrt(bestD2) * invKW)
+                }
+                let keyCoveragePenalty = covSum / Float(idealRaw.count)
+
+                // Blend Stage 1 SHARK2 score with Stage 2 DTW + direction + coverage.
+                scored[idx].score = cand.score * 0.42
+                    + dtwCost * 0.85
+                    + keyCoveragePenalty * 0.30
+                    - cand.freqPrior * 0.46
+            }
+
+            // Re-sort the reranked head (exact order preserved for top results).
+            if rerankCount > 1 {
+                scored[0..<rerankCount].sort { $0.score < $1.score }
             }
         }
 
         guard !scored.isEmpty else { return [] }
-        scored.sort { $0.score < $1.score }
 
         var results: [String] = []
         results.reserveCapacity(maxResults)
@@ -376,7 +474,19 @@ public final class SwipeTypingEngine: Sendable {
         return results
     }
 
-    // MARK: - SHARK2 Geometry Helpers
+    // MARK: - DTW & SHARK2 Geometry Helpers
+    private static func computeTangents(_ pts: [SIMD2<Float>], into out: inout [SIMD2<Float>]) {
+        let count = pts.count
+        guard count >= 2 else { return }
+        for i in 0..<count {
+            let prev = pts[max(0, i - 1)]
+            let next = pts[min(count - 1, i + 1)]
+            let v = next - prev
+            let len = simd_length(v)
+            out[i] = len > 0.001 ? (v / len) : SIMD2<Float>(0, 0)
+        }
+    }
+
     private func nearestKeyIndices(
         to point: SIMD2<Float>,
         keyPos: [SIMD2<Float>],

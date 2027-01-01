@@ -46,9 +46,12 @@ SOFTWARE.
 - **Algorithm**: **SHARK2** (*SHARK2: A Large Vocabulary Shorthand Writing System for Pen-based Computers*, Per-Ola Kristensson & Shumin Zhai, ACM UIST 2004).
 - **Open-source references**:
   - [FlorisBoard](https://github.com/florisboard/florisboard) (`StatisticalGlideTypingClassifier` — Apache License 2.0) for pruning, shape/location channel weighting, and endpoint emphasis design.
+  - [OpenSwipe](https://github.com/cinnabar777/OpenSwipe) for modified Dynamic Time Warping (DTW) + Euclidean (L2) hybrid swipe scoring concepts.
+  - [drawSwipePredictor](https://github.com/ZimengXiong/drawSwipePredictor) for DTW alignment with directional/heading cosine features and normalized trajectory matching.
+  - [CleverKeys](https://github.com/tribixbite/CleverKeys) for layout-agnostic geometric swipe decoding reference.
   - [Decode_Gesture_SHARK2_algo](https://github.com/Trisha11r/Decode_Gesture_SHARK2_algo) for classic SHARK2 pipeline reference (sampling, pruning, shape channel, location channel, integration).
 - **Frequency priors**: Top 16,500 entries of bundled `Shared/Resources/symspell_en_25k.txt` ([SymSpell](https://github.com/wolfgarbe/SymSpell), MIT License).
-- **Implementation**: Clean-room offline Swift implementation in `Shared/Services/SwipeTypingEngine.swift` using `SIMD2<Float>` geometry, turning-point corner matching, and adaptive channel weighting.
+- **Implementation**: Clean-room offline Swift implementation in `Shared/Services/SwipeTypingEngine.swift` combining Stage 1 `SIMD4<Float>` SHARK2 pruning with Stage 2 banded Sakoe-Chiba DTW, unit-direction cosine cost, reverse key coverage, and calibrated log-frequency priors.
 
 ## Touch Typing, Rollover & Dynamic Key-Target Resizing
 - **AOSP LatinIME** (`PointerTracker` / `KeyDetector`, Apache License 2.0) — referenced for multi-touch rollover sequencing, key-proximity tolerance, and hysteresis design (`KeyboardViewController.swift`, `KeyTargetResolver.swift`).
