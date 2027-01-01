@@ -657,34 +657,34 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var shouldShowTopBar: Bool {
         // Hide suggestions & tab bar completely while Settings is open so it uses the full sheet height.
         if drawerMode == .settings { return !inputModeButton.isHidden }
-        // The bar holds the only globe key, so it stays where iOS provides none (home-button iPhones).
-        return settings.showTopBar || drawerMode != .none || !inputModeButton.isHidden
+        // Respect Show Top Bar even inside Clipboard/Emoji drawers; keep the bar only if iOS needs its globe key.
+        return settings.showTopBar || !inputModeButton.isHidden
     }
 
     private func applyHeightConstraint() {
         heightWidth = view.bounds.width
         let barVisible = shouldShowTopBar
         // Third-party apps like X and Instagram wrap our view in a rounded glass capsule with zero
-        // extra top inset. Reserve breathing room when the top bar is hidden so `1`/`0` (or `Q`/`P`)
+        // extra top inset. Reserve breathing room when the top bar is hidden so keys & drawer headers
         // clear the curved top corners cleanly in every host app.
-        let noBarTopPad: CGFloat = (!barVisible && drawerMode == .none)
+        let noBarTopPad: CGFloat = !barVisible
             ? (traitCollection.verticalSizeClass == .compact ? 8 : 14)
             : 0
         topBarContainer.isHidden = !barVisible
         // Switched off (or inside Settings) but needed for its globe: show only that.
-        topBarView.alpha = (drawerMode == .settings) ? 0 : (settings.showTopBar || drawerMode != .none ? 1 : 0)
+        topBarView.alpha = (drawerMode == .settings || !settings.showTopBar) ? 0 : 1
         topBarHeightConstraint?.constant = barVisible ? 40 : 0
-        topBarTopConstraint?.constant = barVisible ? 4 : (drawerMode == .none ? noBarTopPad : 2)
+        topBarTopConstraint?.constant = barVisible ? 4 : noBarTopPad
 
         // A landscape iPhone is short, so use the system keyboard's compact height there.
         // Wide iPads get taller keys, as on the system keyboard. Floating adds room for its handle.
         let baseKeysHeight: CGFloat = isFloatingPadMode ? 227 : useFullPadLayout ? (view.bounds.width > 1000 ? 340 : 260) : (traitCollection.verticalSizeClass == .compact ? 166 : 214)
         let scaledKeysHeight = round(baseKeysHeight * CGFloat(settings.keyboardHeightScale))
         let baseExtraNum: CGFloat = traitCollection.verticalSizeClass == .compact ? 40 : (useFullPadLayout ? 56 : 55)
-        // Keep the same total height across `.letters`, `.numbers`, `.symbols`, and Settings so
+        // Keep the same total height across `.letters`, `.numbers`, `.symbols`, and drawers so
         // switching pages never jumps or stretches keys vertically.
         let extraNumberRow: CGFloat = settings.showNumberRow ? round(baseExtraNum * CGFloat(settings.numberRowHeightScale) * CGFloat(settings.keyboardHeightScale)) : 0
-        let wantsBarSpace = settings.showTopBar || drawerMode != .none || barVisible
+        let wantsBarSpace = settings.showTopBar || barVisible
         let targetHeight: CGFloat = scaledKeysHeight + extraNumberRow + (wantsBarSpace ? 40 : noBarTopPad)
         if let existing = heightConstraint {
             existing.constant = targetHeight
