@@ -70,17 +70,7 @@ public final class SharedStore: @unchecked Sendable {
     }
 
     public static func sanitize(_ s: KeyboardSettings) -> KeyboardSettings {
-        var out = s
-        func clampFinite(_ v: Double, _ lo: Double, _ hi: Double, fallback: Double) -> Double {
-            guard v.isFinite else { return fallback }
-            return min(hi, max(lo, v))
-        }
-        out.keyboardHeightScale = clampFinite(out.keyboardHeightScale, 0.80, 1.25, fallback: 1.0)
-        out.numberRowHeightScale = clampFinite(out.numberRowHeightScale, 0.62, 1.0, fallback: 1.0)
-        out.hapticIntensity = clampFinite(out.hapticIntensity, 0.15, 1.0, fallback: 0.55)
-        out.sheetCornerRadius = clampFinite(out.sheetCornerRadius, 12.0, 48.0, fallback: 34.0)
-        out.maxClipboardItems = min(200, max(5, out.maxClipboardItems))
-        return out
+        s.sanitized()
     }
 
     public func loadClipboardItems() -> [ClipboardItem] {

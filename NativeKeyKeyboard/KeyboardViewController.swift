@@ -1140,18 +1140,28 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         keyCentersByChar.removeAll(keepingCapacity: true)
         keyFramesByChar.removeAll(keepingCapacity: true)
+        cachedKeyRects.removeAll(keepingCapacity: true)
+        cachedKeyRects.reserveCapacity(keyViews.count)
+        cachedKeyCenters.removeAll(keepingCapacity: true)
+        cachedKeyCenters.reserveCapacity(keyViews.count)
+        cachedKeyLetterIndices.removeAll(keepingCapacity: true)
+        cachedKeyLetterIndices.reserveCapacity(keyViews.count)
+
         var letterWidthSum: CGFloat = 0
         var letterCount: CGFloat = 0
+        var rowYPositions: [(minY: CGFloat, maxY: CGFloat, keys: [KeyboardGlassKeyView])] = []
+        rowYPositions.reserveCapacity(rowCount)
 
         var runningY: CGFloat = 2
         for (rowIdx, rowView) in rowContainers.enumerated() {
             let rowHeight = (hasNumRow && rowIdx == 0) ? numRowHeight : letterRowHeight
-            rowView.frame = CGRect(x: 0, y: runningY, width: bounds.width, height: rowHeight)
+            let rowMinY = runningY
+            rowView.frame = CGRect(x: 0, y: rowMinY, width: bounds.width, height: rowHeight)
             runningY += rowHeight + verticalGap
             if backspaceScrubState?.row === rowView { backspaceScrubBar.frame = rowView.frame }
 
             let specs = builtRows[rowIdx]
-            let subviews = rowView.subviews.compactMap { $0 as? KeyboardGlassKeyView }
+            let rowKeys = rowView.subviews.compactMap { $0 as? KeyboardGlassKeyView }
 
             let homeRowIdx = (currentPage == .letters && settings.showNumberRow) ? 2 : 1
             let rowLeadingInset: CGFloat
@@ -1177,20 +1187,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let extraSpaceWidth = isMatchedBottomRow ? horizontalGap * 2 : 0
 
             var x = activeLeft + rowLeadingInset
-            for (idx, keyView) in subviews.enumerated() {
+            for (idx, keyView) in rowKeys.enumerated() {
                 let isSpace = isMatchedBottomRow && specs[idx].kind == .space
                 let width = unitWidth * CGFloat(specs[idx].widthWeight) + (isSpace ? extraSpaceWidth : 0)
                 keyView.frame = CGRect(x: x, y: 0, width: width, height: rowHeight)
-                x += width + horizontalGap
 
                 if case .character(let ch) = keyView.spec.kind, ch.count == 1, let c = ch.lowercased().first {
-                    let frameInSurface = keyView.convert(keyView.bounds, to: keysSurface)
+                    let frameInSurface = CGRect(x: x, y: rowMinY, width: width, height: rowHeight)
                     keyCentersByChar[c] = CGPoint(x: frameInSurface.midX, y: frameInSurface.midY)
                     keyFramesByChar[c] = frameInSurface
                     letterWidthSum += width
                     letterCount += 1
                 }
+                x += width + horizontalGap
             }
+            rowYPositions.append((minY: rowMinY, maxY: rowMinY + rowHeight, keys: rowKeys))
         }
 
         if letterCount > 0 {
@@ -1200,32 +1211,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         // Build GAPLESS ergonomic hit rects + cached centers & letter indices covering 100% of keysSurface:
         // - Horizontal gaps are split 50/50 between neighbors; edge keys extend flush to 0 / bounds.width
         // - Vertical gaps are split 50/50 between rows; top row extends to 0, bottom row extends to bounds.height
-        cachedKeyRects.removeAll(keepingCapacity: true)
-        cachedKeyRects.reserveCapacity(keyViews.count)
-        cachedKeyCenters.removeAll(keepingCapacity: true)
-        cachedKeyCenters.reserveCapacity(keyViews.count)
-        cachedKeyLetterIndices.removeAll(keepingCapacity: true)
-        cachedKeyLetterIndices.reserveCapacity(keyViews.count)
-        let rowCountLocal = rowContainers.count
-        for (rowIdx, rowView) in rowContainers.enumerated() {
-            let rowKeys = rowView.subviews.compactMap { $0 as? KeyboardGlassKeyView }
+        let rowCountLocal = rowYPositions.count
+        let outerMinX = activeLeft
+        let outerMaxX = activeLeft + activeWidth
+        for rowIdx in 0..<rowCountLocal {
+            let entry = rowYPositions[rowIdx]
+            let rowKeys = entry.keys
             guard !rowKeys.isEmpty else { continue }
 
-            let hitMinY: CGFloat
-            if rowIdx == 0 {
-                hitMinY = 0
-            } else {
-                hitMinY = (rowContainers[rowIdx - 1].frame.maxY + rowView.frame.minY) * 0.5
-            }
-            let hitMaxY: CGFloat
-            if rowIdx == rowCountLocal - 1 {
-                hitMaxY = bounds.height
-            } else {
-                hitMaxY = (rowView.frame.maxY + rowContainers[rowIdx + 1].frame.minY) * 0.5
-            }
+            let hitMinY: CGFloat = (rowIdx == 0) ? 0 : (rowYPositions[rowIdx - 1].maxY + entry.minY) * 0.5
+            let hitMaxY: CGFloat = (rowIdx == rowCountLocal - 1) ? bounds.height : (entry.maxY + rowYPositions[rowIdx + 1].minY) * 0.5
 
-            let outerMinX = activeLeft
-            let outerMaxX = activeLeft + activeWidth
             for (idx, keyView) in rowKeys.enumerated() {
                 let frame = keyView.frame
                 let hitMinX: CGFloat = (idx == 0) ? outerMinX : (rowKeys[idx - 1].frame.maxX + frame.minX) * 0.5
@@ -1237,8 +1233,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     height: max(1, hitMaxY - hitMinY)
                 ))
                 cachedKeyCenters.append(CGPoint(
-                    x: rowView.frame.minX + frame.midX,
-                    y: rowView.frame.minY + frame.midY
+                    x: frame.midX,
+                    y: entry.minY + frame.midY
                 ))
                 if case .character(let ch) = keyView.spec.kind,
                    ch.count == 1,

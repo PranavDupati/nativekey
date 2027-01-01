@@ -65,7 +65,10 @@ struct NativeKeyRegressionChecks {
         precondition(customRows[4][1].widthWeight == 0.90 && customRows[4][3].widthWeight == 0.90)
         precondition(customRows[4].reduce(0.0) { $0 + $1.widthWeight } == 9.65)
         let defaultSideSettings = try JSONDecoder().decode(KeyboardSettings.self, from: Data("{}".utf8))
-        precondition(defaultSideSettings.leftSpaceSideKey == .comma && defaultSideSettings.rightSpaceSideKey == .period)
+        precondition(defaultSideSettings.showTopBar == false)
+        precondition(defaultSideSettings.leftSpaceSideKey == .comma && defaultSideSettings.rightSpaceSideKey == .clipboard)
+        precondition(defaultSideSettings.showNumberRow == true && defaultSideSettings.numberRowHeightScale == 1.0)
+        precondition(defaultSideSettings.keyboardHeightScale == 0.90 && defaultSideSettings.showSymbolFlickHints == false)
         precondition(abs(defaultSideSettings.hapticIntensity - 0.55) < 0.001)
         let lowHaptic = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"hapticIntensity":-5}"#.utf8))
         let highHaptic = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"hapticIntensity":99}"#.utf8))
@@ -451,7 +454,7 @@ struct NativeKeyRegressionChecks {
         corrupt.sheetCornerRadius = .infinity
         corrupt.maxClipboardItems = 9999
         let sanitized = SharedStore.sanitize(corrupt)
-        precondition(sanitized.keyboardHeightScale == 1.0)
+        precondition(sanitized.keyboardHeightScale == 0.90)
         precondition(sanitized.numberRowHeightScale == 1.0)
         precondition(sanitized.hapticIntensity == 0.15)
         precondition(sanitized.sheetCornerRadius == 34.0)

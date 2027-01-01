@@ -106,24 +106,24 @@ public enum SpaceSideKeyAction: String, Codable, CaseIterable, Identifiable, Sen
 }
 
 public struct KeyboardSettings: Codable, Equatable, Sendable {
-    public var showTopBar: Bool = true
+    public var showTopBar: Bool = false
     public var topBarMode: TopBarDisplayMode = .hybrid
     public var leftPinnedActions: [TopBarAction] = [.clipboard]
     public var rightPinnedActions: [TopBarAction] = [.undo]
     public var leftSpaceSideKey: SpaceSideKeyAction = .comma
-    public var rightSpaceSideKey: SpaceSideKeyAction = .period
+    public var rightSpaceSideKey: SpaceSideKeyAction = .clipboard
     public var appearance: KeyboardAppearancePreference = .system
     public var showCommaAndPeriod: Bool = true
     public var showNumberRow: Bool = true
     public var numberRowHeightScale: Double = 1.0
-    public var keyboardHeightScale: Double = 1.0
+    public var keyboardHeightScale: Double = 0.90
     public var oneHandedMode: OneHandedMode = .center
     public var iPadFloatingMode: Bool = false
     public var enableHaptics: Bool = true
     public var hapticIntensity: Double = 0.55
     public var enableKeyPopups: Bool = true
     public var enableKeyFlicks: Bool = true
-    public var showSymbolFlickHints: Bool = true
+    public var showSymbolFlickHints: Bool = false
     public var bubbleTopBarActions: Bool = false
     public var autoCapitalize: Bool = true
     public var enableAutocorrect: Bool = true
@@ -165,14 +165,14 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         showCommaAndPeriod = (try? values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod)) ?? showCommaAndPeriod
         showNumberRow = (try? values.decodeIfPresent(Bool.self, forKey: .showNumberRow)) ?? showNumberRow
         let numScale = (try? values.decodeIfPresent(Double.self, forKey: .numberRowHeightScale)) ?? numberRowHeightScale
-        numberRowHeightScale = min(max(numScale, 0.62), 1.0)
+        numberRowHeightScale = numScale
         let kbScale = (try? values.decodeIfPresent(Double.self, forKey: .keyboardHeightScale)) ?? keyboardHeightScale
-        keyboardHeightScale = min(max(kbScale, 0.80), 1.25)
+        keyboardHeightScale = kbScale
         oneHandedMode = (try? values.decodeIfPresent(OneHandedMode.self, forKey: .oneHandedMode)) ?? oneHandedMode
         iPadFloatingMode = (try? values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode)) ?? iPadFloatingMode
         enableHaptics = (try? values.decodeIfPresent(Bool.self, forKey: .enableHaptics)) ?? enableHaptics
         let rawHaptic = (try? values.decodeIfPresent(Double.self, forKey: .hapticIntensity)) ?? hapticIntensity
-        hapticIntensity = min(max(rawHaptic, 0.15), 1.0)
+        hapticIntensity = rawHaptic
         enableKeyPopups = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups)) ?? enableKeyPopups
         enableKeyFlicks = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyFlicks)) ?? enableKeyFlicks
         showSymbolFlickHints = (try? values.decodeIfPresent(Bool.self, forKey: .showSymbolFlickHints)) ?? showSymbolFlickHints
@@ -183,10 +183,24 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         doubleSpacePeriod = (try? values.decodeIfPresent(Bool.self, forKey: .doubleSpacePeriod)) ?? doubleSpacePeriod
         autoCaptureClipboard = (try? values.decodeIfPresent(Bool.self, forKey: .autoCaptureClipboard)) ?? autoCaptureClipboard
         useNativeGlassEffect = (try? values.decodeIfPresent(Bool.self, forKey: .useNativeGlassEffect)) ?? useNativeGlassEffect
-        let limit = (try? values.decodeIfPresent(Int.self, forKey: .maxClipboardItems)) ?? maxClipboardItems
-        let radius = (try? values.decodeIfPresent(Double.self, forKey: .sheetCornerRadius)) ?? sheetCornerRadius
-        maxClipboardItems = min(max(limit, 5), 200)
-        sheetCornerRadius = min(max(radius, 12), 48)
+        maxClipboardItems = (try? values.decodeIfPresent(Int.self, forKey: .maxClipboardItems)) ?? maxClipboardItems
+        sheetCornerRadius = (try? values.decodeIfPresent(Double.self, forKey: .sheetCornerRadius)) ?? sheetCornerRadius
+        self = sanitized()
+    }
+
+    /// Finite-safe clamping shared by decoding and persistence so corrupt plists can never inject NaN/Inf.
+    public func sanitized() -> KeyboardSettings {
+        var out = self
+        func clampFinite(_ v: Double, _ lo: Double, _ hi: Double, fallback: Double) -> Double {
+            guard v.isFinite else { return fallback }
+            return min(hi, max(lo, v))
+        }
+        out.numberRowHeightScale = clampFinite(out.numberRowHeightScale, 0.62, 1.0, fallback: 1.0)
+        out.keyboardHeightScale = clampFinite(out.keyboardHeightScale, 0.80, 1.25, fallback: 0.90)
+        out.hapticIntensity = clampFinite(out.hapticIntensity, 0.15, 1.0, fallback: 0.55)
+        out.sheetCornerRadius = clampFinite(out.sheetCornerRadius, 12.0, 48.0, fallback: 34.0)
+        out.maxClipboardItems = min(200, max(5, out.maxClipboardItems))
+        return out
     }
 
     public static let `default` = KeyboardSettings()
