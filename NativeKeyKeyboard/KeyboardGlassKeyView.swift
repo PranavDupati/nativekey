@@ -91,6 +91,12 @@ final class KeyboardGlassKeyView: UIView {
         if hasFlickLabel {
             applyFlickGeometry()
         } else {
+            if case .character = spec.kind {
+                let targetFontSize: CGFloat = bounds.height < 35 ? 17.5 : (bounds.height < 41 ? 20.5 : 24.0)
+                if titleLabel.font.pointSize != targetFontSize {
+                    titleLabel.font = .systemFont(ofSize: targetFontSize, weight: .regular)
+                }
+            }
             let yOffset: CGFloat = (spec.kind == .comma || spec.kind == .period) ? -2.0 : -0.5
             titleLabel.frame = bounds.insetBy(dx: 2, dy: 0).offsetBy(dx: 0, dy: yOffset)
             titleLabel.alpha = 1.0

@@ -55,10 +55,12 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var showTopBar: Bool = true
     public var topBarMode: TopBarDisplayMode = .hybrid
     public var leftPinnedActions: [TopBarAction] = [.clipboard]
-    public var rightPinnedActions: [TopBarAction] = [.undo, .settings]
+    public var rightPinnedActions: [TopBarAction] = [.undo]
     public var appearance: KeyboardAppearancePreference = .system
     public var showCommaAndPeriod: Bool = true
     public var showNumberRow: Bool = true
+    public var numberRowHeightScale: Double = 1.0
+    public var keyboardHeightScale: Double = 1.0
     public var oneHandedMode: OneHandedMode = .center
     public var iPadFloatingMode: Bool = false
     public var enableHaptics: Bool = true
@@ -103,6 +105,10 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         appearance = (try? values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance)) ?? appearance
         showCommaAndPeriod = (try? values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod)) ?? showCommaAndPeriod
         showNumberRow = (try? values.decodeIfPresent(Bool.self, forKey: .showNumberRow)) ?? showNumberRow
+        let numScale = (try? values.decodeIfPresent(Double.self, forKey: .numberRowHeightScale)) ?? numberRowHeightScale
+        numberRowHeightScale = min(max(numScale, 0.62), 1.0)
+        let kbScale = (try? values.decodeIfPresent(Double.self, forKey: .keyboardHeightScale)) ?? keyboardHeightScale
+        keyboardHeightScale = min(max(kbScale, 0.80), 1.25)
         oneHandedMode = (try? values.decodeIfPresent(OneHandedMode.self, forKey: .oneHandedMode)) ?? oneHandedMode
         iPadFloatingMode = (try? values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode)) ?? iPadFloatingMode
         enableHaptics = (try? values.decodeIfPresent(Bool.self, forKey: .enableHaptics)) ?? enableHaptics

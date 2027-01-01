@@ -17,6 +17,8 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleHaptics(_ enabled: Bool)
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool)
     func settingsDrawerDidToggleNumberRow(_ enabled: Bool)
+    func settingsDrawerDidChangeNumberRowHeightScale(_ scale: Double, persist: Bool)
+    func settingsDrawerDidChangeKeyboardHeightScale(_ scale: Double, persist: Bool)
     func settingsDrawerDidChangeOneHandedMode(_ mode: OneHandedMode)
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool)
     func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool)
@@ -67,6 +69,11 @@ final class SettingsDrawerView: UIView {
     private let keyFlicksSwitch = UISwitch()
     private let symbolHintsSwitch = UISwitch()
     private let numberRowSwitch = UISwitch()
+    private let numberRowHeightSlider = UISlider()
+    private let numberRowHeightValueLabel = UILabel()
+    private var numberRowHeightRow: UIView?
+    private let keyboardHeightSlider = UISlider()
+    private let keyboardHeightValueLabel = UILabel()
     private let commaPeriodSwitch = UISwitch()
 
     // Top Bar tab
@@ -218,6 +225,32 @@ final class SettingsDrawerView: UIView {
         ])
         behaviorCard.addRow(oneHandedRow)
 
+        let kbHeightBuilt = makeSliderRow(
+            title: "Keyboard Height",
+            slider: keyboardHeightSlider,
+            valueLabel: keyboardHeightValueLabel,
+            min: 0.80,
+            max: 1.25,
+            snapToOne: true
+        ) { [weak self] value, persist in
+            self?.delegate?.settingsDrawerDidChangeKeyboardHeightScale(Double(value), persist: persist)
+        }
+        primaryLabels.append(kbHeightBuilt.label)
+        behaviorCard.addRow(kbHeightBuilt.row)
+
+        let numHeightBuilt = makeSliderRow(
+            title: "Number Row Height",
+            slider: numberRowHeightSlider,
+            valueLabel: numberRowHeightValueLabel,
+            min: 0.62,
+            max: 1.00,
+            snapToOne: false
+        ) { [weak self] value, persist in
+            self?.delegate?.settingsDrawerDidChangeNumberRowHeightScale(Double(value), persist: persist)
+        }
+        primaryLabels.append(numHeightBuilt.label)
+        numberRowHeightRow = numHeightBuilt.row
+
         let toggleItems: [(String, UISwitch, () -> Void)] = [
             ("Auto-Capitalize", autoCapSwitch, { [weak self] in
                 guard let self else { return }
@@ -256,6 +289,9 @@ final class SettingsDrawerView: UIView {
             let built = DrawerStyle.makeToggleRow(title: title, toggle: toggle, onChange: handler)
             primaryLabels.append(built.label)
             behaviorCard.addRow(built.row)
+            if title == "Number Row", let numHeightRow = numberRowHeightRow {
+                behaviorCard.addRow(numHeightRow)
+            }
         }
 
         typingStack.addArrangedSubview(autocorrectHeader)
@@ -374,6 +410,66 @@ final class SettingsDrawerView: UIView {
         return (row, icon, label, seg)
     }
 
+    private func makeSliderRow(
+        title: String,
+        slider: UISlider,
+        valueLabel: UILabel,
+        min: Float,
+        max: Float,
+        snapToOne: Bool,
+        onChange: @escaping (Float, Bool) -> Void
+    ) -> (row: UIView, label: UILabel) {
+        let row = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let label = UILabel()
+        label.text = title
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(label)
+
+        valueLabel.font = .monospacedDigitSystemFont(ofSize: 11.5, weight: .medium)
+        valueLabel.textAlignment = .right
+        valueLabel.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(valueLabel)
+
+        slider.minimumValue = min
+        slider.maximumValue = max
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        slider.addAction(UIAction { [weak slider, weak valueLabel] _ in
+            guard let slider else { return }
+            var val = slider.value
+            if snapToOne && abs(val - 1.0) < 0.025 {
+                val = 1.0
+                slider.value = 1.0
+            }
+            valueLabel?.text = "\(Int(round(val * 100)))%"
+            onChange(val, false)
+        }, for: .valueChanged)
+        let persistAction = UIAction { [weak slider] _ in
+            guard let slider else { return }
+            onChange(slider.value, true)
+        }
+        slider.addAction(persistAction, for: .touchUpInside)
+        slider.addAction(persistAction, for: .touchUpOutside)
+        slider.addAction(persistAction, for: .touchCancel)
+        row.addSubview(slider)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 44),
+            label.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            label.widthAnchor.constraint(lessThanOrEqualToConstant: 128),
+            valueLabel.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            valueLabel.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            valueLabel.widthAnchor.constraint(equalToConstant: 38),
+            slider.leadingAnchor.constraint(equalTo: label.trailingAnchor, constant: 10),
+            slider.trailingAnchor.constraint(equalTo: valueLabel.leadingAnchor, constant: -8),
+            slider.centerYAnchor.constraint(equalTo: row.centerYAnchor)
+        ])
+        return (row, label)
+    }
+
     private func applySelectedTab() {
         let showTopBar = (sectionTabs.selectedSegmentIndex == 1)
         typingScrollView.isHidden = showTopBar
@@ -396,6 +492,17 @@ final class SettingsDrawerView: UIView {
         for label in primaryLabels {
             label.textColor = palette.primaryText
         }
+        keyboardHeightValueLabel.textColor = palette.secondaryText
+        numberRowHeightValueLabel.textColor = palette.secondaryText
+        keyboardHeightSlider.minimumTrackTintColor = palette.isDark ? UIColor.white.withAlphaComponent(0.75) : .systemBlue
+        numberRowHeightSlider.minimumTrackTintColor = palette.isDark ? UIColor.white.withAlphaComponent(0.75) : .systemBlue
+
+        keyboardHeightSlider.value = Float(settings.keyboardHeightScale)
+        keyboardHeightValueLabel.text = "\(Int(round(settings.keyboardHeightScale * 100)))%"
+        numberRowHeightSlider.value = Float(settings.numberRowHeightScale)
+        numberRowHeightValueLabel.text = "\(Int(round(settings.numberRowHeightScale * 100)))%"
+        numberRowHeightRow?.alpha = settings.showNumberRow ? 1.0 : 0.42
+        numberRowHeightRow?.isUserInteractionEnabled = settings.showNumberRow
 
         for seg in [sectionTabs, intensityControl, topBarModeControl, oneHandedControl] {
             DrawerStyle.apply(to: seg, palette: palette, fontSize: 11.5)

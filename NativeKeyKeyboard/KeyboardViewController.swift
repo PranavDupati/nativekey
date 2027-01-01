@@ -642,24 +642,29 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private var shouldShowTopBar: Bool {
+        // Hide suggestions & tab bar completely while Settings is open so it uses the full sheet height.
+        if drawerMode == .settings { return !inputModeButton.isHidden }
         // The bar holds the only globe key, so it stays where iOS provides none (home-button iPhones).
-        settings.showTopBar || drawerMode != .none || !inputModeButton.isHidden
+        return settings.showTopBar || drawerMode != .none || !inputModeButton.isHidden
     }
 
     private func applyHeightConstraint() {
         heightWidth = view.bounds.width
         let barVisible = shouldShowTopBar
         topBarContainer.isHidden = !barVisible
-        // Switched off but needed for its globe: show only that.
-        topBarView.alpha = settings.showTopBar || drawerMode != .none ? 1 : 0
+        // Switched off (or inside Settings) but needed for its globe: show only that.
+        topBarView.alpha = (drawerMode == .settings) ? 0 : (settings.showTopBar || drawerMode != .none ? 1 : 0)
         topBarHeightConstraint?.constant = barVisible ? 40 : 0
         topBarTopConstraint?.constant = barVisible ? 4 : 2
 
         // A landscape iPhone is short, so use the system keyboard's compact height there.
         // Wide iPads get taller keys, as on the system keyboard. Floating adds room for its handle.
-        let extraNumberRow: CGFloat = settings.showNumberRow ? (traitCollection.verticalSizeClass == .compact ? 40 : (useFullPadLayout ? 56 : 55)) : 0
-        let baseHeight: CGFloat = (isFloatingPadMode ? 267 : useFullPadLayout ? (view.bounds.width > 1000 ? 380 : 300) : (traitCollection.verticalSizeClass == .compact ? 206 : 254)) + extraNumberRow
-        let targetHeight: CGFloat = barVisible ? baseHeight : (baseHeight - 40)
+        let baseKeysHeight: CGFloat = isFloatingPadMode ? 227 : useFullPadLayout ? (view.bounds.width > 1000 ? 340 : 260) : (traitCollection.verticalSizeClass == .compact ? 166 : 214)
+        let scaledKeysHeight = round(baseKeysHeight * CGFloat(settings.keyboardHeightScale))
+        let baseExtraNum: CGFloat = traitCollection.verticalSizeClass == .compact ? 40 : (useFullPadLayout ? 56 : 55)
+        let extraNumberRow: CGFloat = settings.showNumberRow ? round(baseExtraNum * CGFloat(settings.numberRowHeightScale) * CGFloat(settings.keyboardHeightScale)) : 0
+        let wantsBarSpace = settings.showTopBar || drawerMode != .none || barVisible
+        let targetHeight: CGFloat = scaledKeysHeight + extraNumberRow + (wantsBarSpace ? 40 : 0)
         if let existing = heightConstraint {
             existing.constant = targetHeight
         } else {
@@ -921,9 +926,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let activeRight = safeRight + (oneHanded == .left ? gutterWidth : 0)
         let activeWidth = bounds.width - activeLeft - activeRight
         let usableWidth = activeWidth - sidePadding * 2
-        let rawRowHeight = floor((bounds.height - verticalGap * CGFloat(rowCount - 1) - 4) / CGFloat(rowCount))
-        let maxRowHeight: CGFloat = useFullPadLayout ? 74.0 : 46.0
-        let rowHeight = max(8.0, min(maxRowHeight, rawRowHeight))
+        let hasNumRow = (currentPage == .letters && settings.showNumberRow && rowCount >= 5)
+        let numScale = CGFloat(settings.numberRowHeightScale)
+        let kbScale = CGFloat(max(1.0, settings.keyboardHeightScale))
+        let maxRowHeight: CGFloat = (useFullPadLayout ? 74.0 : 46.0) * kbScale
+        let availHeight = bounds.height - verticalGap * CGFloat(rowCount - 1) - 4
+        let effectiveRows: CGFloat = hasNumRow ? (CGFloat(rowCount - 1) + numScale) : CGFloat(rowCount)
+        let letterRowHeight = max(8.0, min(maxRowHeight, floor(availHeight / max(1.0, effectiveRows))))
+        let numRowHeight = hasNumRow ? max(24.0, round(letterRowHeight * numScale)) : letterRowHeight
 
         if oneHanded == .center || drawerMode != .none {
             oneHandedExpandButton.isHidden = true
@@ -949,9 +959,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         var letterWidthSum: CGFloat = 0
         var letterCount: CGFloat = 0
 
+        var runningY: CGFloat = 2
         for (rowIdx, rowView) in rowContainers.enumerated() {
-            let y = 2 + CGFloat(rowIdx) * (rowHeight + verticalGap)
-            rowView.frame = CGRect(x: 0, y: y, width: bounds.width, height: rowHeight)
+            let rowHeight = (hasNumRow && rowIdx == 0) ? numRowHeight : letterRowHeight
+            rowView.frame = CGRect(x: 0, y: runningY, width: bounds.width, height: rowHeight)
+            runningY += rowHeight + verticalGap
             if backspaceScrubState?.row === rowView { backspaceScrubBar.frame = rowView.frame }
 
             let specs = builtRows[rowIdx]
@@ -2304,28 +2316,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         currentSuggestions = suggestions
     }
 
-    /// One-time migration on free Personal Team builds so older saved configs that predate
-    /// `.settings` expose the gear icon once, while still allowing users to unpin it later
-    /// (long-pressing the top bar always reopens Quick Settings).
+    /// One-time cleanup: Settings opens via long-press on the top bar or 123, so keep the top bar
+    /// free of a redundant gear icon on existing saves as well as new installs.
     private func ensureSettingsActionAccessible(_ target: inout KeyboardSettings) {
         guard !SharedStore.shared.isUsingAppGroup else { return }
         // Without an App Group the keyboard has no appearance control, so a stored `.dark` is only the old default.
         target.appearance = .system
-        let migrationKey = "nativekey.migrated.settingsPin.v1"
-        guard !SharedStore.shared.userDefaults.bool(forKey: migrationKey) else { return }
-        SharedStore.shared.userDefaults.set(true, forKey: migrationKey)
-        if target.leftPinnedActions.prefix(2).contains(.settings) ||
-            target.rightPinnedActions.prefix(2).contains(.settings) {
-            return
+        let cleanupKey = "nativekey.migrated.removeSettingsPin.v1"
+        guard !SharedStore.shared.userDefaults.bool(forKey: cleanupKey) else { return }
+        SharedStore.shared.userDefaults.set(true, forKey: cleanupKey)
+        let hadSettings = target.leftPinnedActions.contains(.settings) || target.rightPinnedActions.contains(.settings)
+        if hadSettings {
+            target.leftPinnedActions.removeAll { $0 == .settings }
+            target.rightPinnedActions.removeAll { $0 == .settings }
+            SharedStore.shared.saveSettings(target)
         }
-        target.leftPinnedActions.removeAll { $0 == .settings }
-        target.rightPinnedActions.removeAll { $0 == .settings }
-        if target.rightPinnedActions.count < 2 {
-            target.rightPinnedActions.append(.settings)
-        } else {
-            target.rightPinnedActions.insert(.settings, at: 1)
-        }
-        SharedStore.shared.saveSettings(target)
     }
 
     @objc private func handleTopBarLongPress(_ gesture: UILongPressGestureRecognizer) {
@@ -2348,7 +2353,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             showFloatToggle: isRegularPad,
             isFloating: isFloatingPadMode,
             bubbleActions: settings.bubbleTopBarActions,
-            showSettingsInPredictions: drawerMode == .settings,
+            showSettingsInPredictions: false,
             isDark: isDarkTheme,
             canUndo: historyTracker.canUndo,
             canRedo: historyTracker.canRedo,
@@ -2856,6 +2861,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         SharedStore.shared.saveSettings(settings)
         applyHeightConstraint()
         rebuildKeys()
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
+    }
+
+    func settingsDrawerDidChangeNumberRowHeightScale(_ scale: Double, persist: Bool) {
+        let clamped = min(max(scale, 0.62), 1.0)
+        settings.numberRowHeightScale = clamped
+        if persist { SharedStore.shared.saveSettings(settings) }
+        applyHeightConstraint()
+        laidOutSize = .zero
+        keysSurface.setNeedsLayout()
+    }
+
+    func settingsDrawerDidChangeKeyboardHeightScale(_ scale: Double, persist: Bool) {
+        let clamped = min(max(scale, 0.80), 1.25)
+        settings.keyboardHeightScale = clamped
+        if persist { SharedStore.shared.saveSettings(settings) }
+        applyHeightConstraint()
+        laidOutSize = .zero
+        keysSurface.setNeedsLayout()
     }
 
     func settingsDrawerDidChangeOneHandedMode(_ mode: OneHandedMode) {
