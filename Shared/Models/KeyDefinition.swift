@@ -178,7 +178,6 @@ public enum KeyboardLayoutData {
     public static func iPadRows(
         for page: KeyboardPage,
         shiftState: ShiftState,
-        showCommaAndPeriod: Bool,
         returnLabel: String = "Search",
         returnSystemImage: String? = "magnifyingglass"
     ) -> [[KeySpec]] {
@@ -211,19 +210,13 @@ public enum KeyboardLayoutData {
             r3.append(KeySpec(id: "period-r3", kind: .period, label: ".", flickLabel: "?", alternatives: longPressAlternatives["."] ?? []))
             r3.append(KeySpec(id: "shift-r", kind: .shift, label: "", systemImage: shiftIcon, widthWeight: 1.25, isSecondary: true))
 
-            // Row 4: 123 + [space] + 123 + Dismiss (keeps space clean; optional ,/. beside space too)
-            var r4: [KeySpec] = [
-                KeySpec(id: "mode-l", kind: .modeSwitch(target: .numbers, label: "123"), label: "123", widthWeight: 1.25, isSecondary: true)
+            // Row 4: 123 + [space] + 123 + Dismiss. Comma and period are in row 3, as on Apple's iPad keyboard.
+            let r4: [KeySpec] = [
+                KeySpec(id: "mode-l", kind: .modeSwitch(target: .numbers, label: "123"), label: "123", widthWeight: 1.25, isSecondary: true),
+                KeySpec(id: "space", kind: .space, label: " ", widthWeight: 6.6),
+                KeySpec(id: "mode-r", kind: .modeSwitch(target: .numbers, label: "123"), label: "123", widthWeight: 1.55, isSecondary: true),
+                KeySpec(id: "dismiss", kind: .dismiss, label: "", systemImage: "keyboard.chevron.compact.down", widthWeight: 1.4, isSecondary: true)
             ]
-            if showCommaAndPeriod {
-                r4.append(KeySpec(id: "comma-r4", kind: .comma, label: ",", flickLabel: "!", widthWeight: 0.72, alternatives: longPressAlternatives[","] ?? []))
-            }
-            r4.append(KeySpec(id: "space", kind: .space, label: " ", widthWeight: showCommaAndPeriod ? 5.16 : 6.6))
-            if showCommaAndPeriod {
-                r4.append(KeySpec(id: "period-r4", kind: .period, label: ".", flickLabel: "?", widthWeight: 0.72, alternatives: longPressAlternatives["."] ?? []))
-            }
-            r4.append(KeySpec(id: "mode-r", kind: .modeSwitch(target: .numbers, label: "123"), label: "123", widthWeight: 1.55, isSecondary: true))
-            r4.append(KeySpec(id: "dismiss", kind: .dismiss, label: "", systemImage: "keyboard.chevron.compact.down", widthWeight: 1.4, isSecondary: true))
 
             return [r1, r2, r3, r4]
 

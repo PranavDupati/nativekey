@@ -635,7 +635,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         topBarTopConstraint?.constant = barVisible ? 4 : 2
 
         // A landscape iPhone is short, so use the system keyboard's compact height there.
-        let baseHeight: CGFloat = isRegularPad ? 276 : (traitCollection.verticalSizeClass == .compact ? 206 : 254)
+        let baseHeight: CGFloat = isRegularPad ? (isFloatingPadMode ? 276 : 300) : (traitCollection.verticalSizeClass == .compact ? 206 : 254)
         let targetHeight: CGFloat = barVisible ? baseHeight : (baseHeight - 40)
         if let existing = heightConstraint {
             existing.constant = targetHeight
@@ -727,7 +727,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             return KeyboardLayoutData.iPadRows(
                 for: currentPage,
                 shiftState: shiftState,
-                showCommaAndPeriod: settings.showCommaAndPeriod,
                 returnLabel: ret.label,
                 returnSystemImage: ret.image
             )
@@ -2361,7 +2360,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func toggleFloating() {
         settings.iPadFloatingMode.toggle()
         SharedStore.shared.saveSettings(settings)
-        applySheetGeometry()
+        applyHeightConstraint()
         applyTheme()
         rebuildKeys()
         refreshSuggestions()

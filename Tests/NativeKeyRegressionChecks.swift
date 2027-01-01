@@ -11,10 +11,11 @@ struct NativeKeyRegressionChecks {
             for shift in [ShiftState.lowercase, .shifted, .capsLocked] {
                 for punctuation in [false, true] {
                     let compact = KeyboardLayoutData.rows(for: page, shiftState: shift, showCommaAndPeriod: punctuation)
-                    let pad = KeyboardLayoutData.iPadRows(for: page, shiftState: shift, showCommaAndPeriod: punctuation)
+                    let pad = KeyboardLayoutData.iPadRows(for: page, shiftState: shift)
                     for rows in [compact, pad] {
                         let keys = rows.flatMap { $0 }
                         precondition(rows.count == 4 && Set(keys.map(\.id)).count == keys.count)
+                        precondition(keys.filter { $0.kind == .comma }.count <= 1)
                         for required in [KeyKind.returnKey, .backspace, .space] {
                             precondition(keys.filter { $0.kind == required }.count == 1)
                         }
