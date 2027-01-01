@@ -100,53 +100,15 @@ public final class AutocorrectEngine: Sendable {
         }
 
         // 1. Memory-map bundled SymSpell 25k English frequency dictionary (MIT, Wolf Garbe).
-        if let url = Bundle.main.url(forResource: "symspell_en_25k", withExtension: "txt"),
-           let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
-            data.withUnsafeBytes { rawBuf in
-                guard let base = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-                let total = rawBuf.count
-                var pos = 0
-
-                // Skip optional UTF-8 BOM.
-                if total >= 3 && base[0] == 0xEF && base[1] == 0xBB && base[2] == 0xBF {
-                    pos = 3
-                }
-
-                var lowerWord = [UInt8]()
-                lowerWord.reserveCapacity(32)
-
-                while pos < total {
-                    // Skip leading newlines/CR.
-                    while pos < total && (base[pos] == 0x0A || base[pos] == 0x0D) { pos += 1 }
-                    if pos >= total { break }
-
-                    let wordStart = pos
-                    while pos < total && base[pos] != 0x20 && base[pos] != 0x0A && base[pos] != 0x0D { pos += 1 }
-                    let wordEnd = pos
-
-                    // Parse integer frequency count after space.
-                    while pos < total && base[pos] == 0x20 { pos += 1 }
-                    var freq: UInt64 = 0
-                    var hasDigit = false
-                    while pos < total && base[pos] >= 0x30 && base[pos] <= 0x39 {
-                        hasDigit = true
-                        freq = freq &* 10 &+ UInt64(base[pos] - 0x30)
-                        pos += 1
-                    }
-                    // Consume remainder of line.
-                    while pos < total && base[pos] != 0x0A && base[pos] != 0x0D { pos += 1 }
-
-                    let wLen = wordEnd - wordStart
-                    guard wLen > 0, hasDigit else { continue }
-                    lowerWord.removeAll(keepingCapacity: true)
-                    for i in wordStart..<wordEnd {
-                        let b = base[i]
-                        lowerWord.append((b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b)
-                    }
-                    lowerWord.withUnsafeBufferPointer { ptr in
-                        appendWord(bytes: ptr, count: max(1, freq))
-                    }
-                }
+        var lowerWord = [UInt8]()
+        lowerWord.reserveCapacity(32)
+        SymSpellDictionary.forEachEntry { bytes, freq in
+            lowerWord.removeAll(keepingCapacity: true)
+            for b in bytes {
+                lowerWord.append((b >= 0x41 && b <= 0x5A) ? (b &+ 32) : b)
+            }
+            lowerWord.withUnsafeBufferPointer { ptr in
+                appendWord(bytes: ptr, count: max(1, freq))
             }
         }
 
@@ -188,7 +150,7 @@ public final class AutocorrectEngine: Sendable {
                 for skip in 0..<len {
                     // Removing either letter of a repeated pair produces the same key.
                     if skip > 0 && base[start + skip] == base[start + skip - 1] { continue }
-                    let h = Self.fnv1a48Skipping(base: base + start, length: len, skip: skip)
+                    let h = Self.fnv1a48(base: base + start, length: len, skip1: skip)
                     if h != prevHash {
                         deleteBuf.append((h << 16) | wordIdx)
                         prevHash = h
@@ -491,11 +453,11 @@ public final class AutocorrectEngine: Sendable {
                 // (b) delete(input) == dictWord (extra character) & delete(input) == delete(dictWord) (sub/transpose)
                 var prevDelHash: UInt64 = .max
                 for skip in 0..<len {
-                    let delHash = Self.fnv1a48Skipping(base: inputPtr.baseAddress!, length: len, skip: skip)
+                    let delHash = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: skip)
                     if delHash == prevDelHash { continue }
                     prevDelHash = delHash
 
-                    if let exactIdx = findExactIndex(hash: delHash, base: inputPtr.baseAddress!, length: len, skip: skip) {
+                    if let exactIdx = findExactIndex(hash: delHash, base: inputPtr.baseAddress!, length: len, skip1: skip) {
                         let candIdx = Int32(exactIdx)
                         if !seenCandidates.contains(candIdx) {
                             seenCandidates.append(candIdx)
@@ -519,7 +481,7 @@ public final class AutocorrectEngine: Sendable {
                 if allowEdit2 && (bestIdx < 0 || bestScore > 1.15) {
                     for s1 in 0..<(len - 1) {
                         for s2 in (s1 + 1)..<len {
-                            let h2 = Self.fnv1a48SkippingTwo(base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2)
+                            let h2 = Self.fnv1a48(base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2)
                             if let exact2 = findExactIndex(hash: h2, base: inputPtr.baseAddress!, length: len, skip1: s1, skip2: s2) {
                                 let candIdx = Int32(exact2)
                                 if !seenCandidates.contains(candIdx) {
@@ -610,60 +572,21 @@ public final class AutocorrectEngine: Sendable {
     @inline(__always)
     private func findExactIndex(_ bytes: UnsafeBufferPointer<UInt8>) -> Int? {
         guard let base = bytes.baseAddress else { return nil }
-        let hash = Self.fnv1a48(bytes)
-        let loKey = hash << 16
-        let hiKey = loKey | 0xFFFF
-        var i = Self.lowerBound(in: exactTable, key: loKey)
-        while i < exactTable.count && exactTable[i] <= hiKey {
-            let idx = Int(exactTable[i] & 0xFFFF)
-            let wLen = Int(lengths[idx])
-            if wLen == bytes.count {
-                let start = Int(offsets[idx])
-                var matched = true
-                for k in 0..<wLen where arena[start + k] != base[k] {
-                    matched = false
-                    break
-                }
-                if matched { return idx }
-            }
-            i += 1
-        }
-        return nil
+        return findExactIndex(hash: Self.fnv1a48(bytes), base: base, length: bytes.count)
     }
 
     @inline(__always)
-    private func findExactIndex(hash: UInt64, base: UnsafePointer<UInt8>, length: Int, skip: Int) -> Int? {
-        let loKey = hash << 16
-        let hiKey = loKey | 0xFFFF
-        let targetLen = length - 1
-        var i = Self.lowerBound(in: exactTable, key: loKey)
-        while i < exactTable.count && exactTable[i] <= hiKey {
-            let idx = Int(exactTable[i] & 0xFFFF)
-            if Int(lengths[idx]) == targetLen {
-                let start = Int(offsets[idx])
-                var matched = true
-                var src = 0
-                for dst in 0..<targetLen {
-                    if src == skip { src += 1 }
-                    if arena[start + dst] != base[src] {
-                        matched = false
-                        break
-                    }
-                    src += 1
-                }
-                if matched { return idx }
-            }
-            i += 1
-        }
-        return nil
-    }
-
-    @inline(__always)
-    private func findExactIndex(hash: UInt64, base: UnsafePointer<UInt8>, length: Int, skip1: Int, skip2: Int) -> Int? {
-        let loKey = hash << 16
-        let hiKey = loKey | 0xFFFF
-        let targetLen = length - 2
+    private func findExactIndex(
+        hash: UInt64,
+        base: UnsafePointer<UInt8>,
+        length: Int,
+        skip1: Int = -1,
+        skip2: Int = -1
+    ) -> Int? {
+        let targetLen = length - (skip1 >= 0 ? 1 : 0) - (skip2 >= 0 ? 1 : 0)
         guard targetLen > 0 else { return nil }
+        let loKey = hash << 16
+        let hiKey = loKey | 0xFFFF
         var i = Self.lowerBound(in: exactTable, key: loKey)
         while i < exactTable.count && exactTable[i] <= hiKey {
             let idx = Int(exactTable[i] & 0xFFFF)
@@ -704,32 +627,12 @@ public final class AutocorrectEngine: Sendable {
     // MARK: - 48-bit FNV-1a Hash (Zero Allocation)
     @inline(__always)
     private static func fnv1a48(_ bytes: UnsafeBufferPointer<UInt8>) -> UInt64 {
-        var h: UInt64 = 0xcbf29ce484222325
-        let prime: UInt64 = 0x100000001b3
-        for b in bytes {
-            h ^= UInt64(b)
-            h = h &* prime
-        }
-        return h & 0x0000_FFFF_FFFF_FFFF
+        guard let base = bytes.baseAddress else { return 0xcbf29ce484222325 & 0x0000_FFFF_FFFF_FFFF }
+        return fnv1a48(base: base, length: bytes.count)
     }
 
     @inline(__always)
-    private static func fnv1a48Skipping(base: UnsafePointer<UInt8>, length: Int, skip: Int) -> UInt64 {
-        var h: UInt64 = 0xcbf29ce484222325
-        let prime: UInt64 = 0x100000001b3
-        var i = 0
-        while i < length {
-            if i != skip {
-                h ^= UInt64(base[i])
-                h = h &* prime
-            }
-            i += 1
-        }
-        return h & 0x0000_FFFF_FFFF_FFFF
-    }
-
-    @inline(__always)
-    private static func fnv1a48SkippingTwo(base: UnsafePointer<UInt8>, length: Int, skip1: Int, skip2: Int) -> UInt64 {
+    private static func fnv1a48(base: UnsafePointer<UInt8>, length: Int, skip1: Int = -1, skip2: Int = -1) -> UInt64 {
         var h: UInt64 = 0xcbf29ce484222325
         let prime: UInt64 = 0x100000001b3
         var i = 0
@@ -744,14 +647,11 @@ public final class AutocorrectEngine: Sendable {
     }
 
     private func applyCase(of original: String, to replacement: String) -> String {
-        if replacement == "I" || replacement.hasPrefix("I'") || replacement.hasPrefix("I ") {
-            if original.count >= 2 && original == original.uppercased() {
-                return replacement.uppercased()
-            }
-            return replacement
-        }
         if original.count >= 2 && original == original.uppercased() {
             return replacement.uppercased()
+        }
+        if replacement == "I" || replacement.hasPrefix("I'") || replacement.hasPrefix("I ") {
+            return replacement
         }
         if let first = original.first, first.isUppercase {
             return replacement.prefix(1).uppercased() + replacement.dropFirst()
@@ -811,7 +711,6 @@ public final class AutocorrectEngine: Sendable {
 
     @inline(__always)
     private static func keyDistance(_ a: UInt8, _ b: UInt8) -> Float {
-        if a == b { return 0.0 }
         let ia = Int(a) - 97
         let ib = Int(b) - 97
         guard ia >= 0 && ia < 26 && ib >= 0 && ib < 26 else { return 1.0 }

@@ -35,23 +35,6 @@ public enum TopBarAction: String, CaseIterable, Codable, Identifiable, Sendable 
         }
     }
 
-    public var shortLabel: String {
-        switch self {
-        case .clipboard: return "Clips"
-        case .undo: return "Undo"
-        case .redo: return "Redo"
-        case .paste: return "Paste"
-        case .copy: return "Copy"
-        case .selectAll: return "Back"
-        case .cursorLeft: return "Left"
-        case .cursorRight: return "Right"
-        case .emoji: return "Emoji"
-        case .predictions: return "Words"
-        case .settings: return "Tune"
-        case .dismiss: return "Hide"
-        }
-    }
-
     public var systemImage: String {
         switch self {
         case .clipboard: return "doc.on.clipboard"

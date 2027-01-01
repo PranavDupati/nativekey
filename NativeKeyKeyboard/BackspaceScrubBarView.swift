@@ -17,6 +17,8 @@ final class BackspaceScrubBarView: UIView {
     private var isDarkTheme: Bool = true
     private var progress: CGFloat = 0 // 0 = right edge (keep all), 1 = left edge (delete all shown)
     private var stopCount: Int = 1
+    private var lastTickSize: CGSize = .zero
+    private var lastTickStopCount: Int = -1
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -126,6 +128,10 @@ final class BackspaceScrubBarView: UIView {
         )
         thumbView.frame = thumbFrame
         thumbView.layer.cornerRadius = thumbHeight * 0.5
+        thumbView.layer.shadowPath = UIBezierPath(
+            roundedRect: thumbView.bounds,
+            cornerRadius: thumbView.layer.cornerRadius
+        ).cgPath
 
         let iconSize: CGFloat = min(20, thumbHeight * 0.56)
         thumbIconView.frame = CGRect(
@@ -146,8 +152,13 @@ final class BackspaceScrubBarView: UIView {
     private func rebuildTicks(in rect: CGRect) {
         guard rect.width > 48 else {
             ticksLayer.path = nil
+            lastTickSize = .zero
+            lastTickStopCount = -1
             return
         }
+        guard rect.size != lastTickSize || stopCount != lastTickStopCount else { return }
+        lastTickSize = rect.size
+        lastTickStopCount = stopCount
         let path = UIBezierPath()
         let majorStops = max(1, min(stopCount, 12))
         let usableLeft: CGFloat = 24

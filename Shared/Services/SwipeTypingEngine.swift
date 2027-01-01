@@ -41,7 +41,6 @@ public final class SwipeTypingEngine: Sendable {
 
     private struct Entry: Sendable {
         let word: String
-        let letterIndices: [UInt8] // 0...25 for 'a'...'z' (apostrophes stripped for swiping)
         let first: Int
         let last: Int
         let freqPrior: Float       // normalized log-frequency prior (~0...1)
@@ -75,26 +74,22 @@ public final class SwipeTypingEngine: Sendable {
             // "i'm" and friends always take a capital I, even mid-sentence.
             let word = lower.hasPrefix("i'") ? "I" + word.dropFirst() : word
             let freqPrior = AutocorrectEngine.neverSuggested.contains(lower) ? 0 : freqPrior
-            // Strip apostrophes so contractions like "don't" / "i'm" can be swiped smoothly across letters.
-            var indices: [UInt8] = []
-            indices.reserveCapacity(lower.utf8.count)
-            for b in lower.utf8 {
-                if b >= 97 && b <= 122 {
-                    indices.append(b - 97)
-                } else if b == 39 { // ASCII '\''
-                    continue
-                }
+            // Require at least two ASCII letters; apostrophes are ignored when swiping contractions.
+            var first = -1
+            var last = -1
+            var letterCount = 0
+            for b in lower.utf8 where b >= 97 && b <= 122 {
+                let idx = Int(b - 97)
+                if first < 0 { first = idx }
+                last = idx
+                letterCount += 1
             }
-            guard indices.count >= 2 else { return }
+            guard letterCount >= 2 else { return }
 
-            let key = lower
-            guard seenSwipeKey.insert(key).inserted else { return }
+            guard seenSwipeKey.insert(lower).inserted else { return }
 
-            let first = Int(indices[0])
-            let last = Int(indices[indices.count - 1])
             buckets[first].append(Entry(
                 word: word,
-                letterIndices: indices,
                 first: first,
                 last: last,
                 freqPrior: freqPrior
@@ -105,63 +100,33 @@ public final class SwipeTypingEngine: Sendable {
         //    ranked lower. Curated words use their real frequency too, or "shout" would beat "shot".
         let curated = Self.uniqueLexiconWords
         let curatedForms = Dictionary(curated.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
-        if let url = Bundle.main.url(forResource: "symspell_en_25k", withExtension: "txt"),
-           let data = try? Data(contentsOf: url, options: .mappedIfSafe) {
-            data.withUnsafeBytes { rawBuf in
-                guard let base = rawBuf.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
-                let total = rawBuf.count
-                var pos = (total >= 3 && base[0] == 0xEF && base[1] == 0xBB && base[2] == 0xBF) ? 3 : 0
-                var maxFreqLog: Float = 0
-                var loadedCount = 0
-                let limit = 16_500
-                var wordBytes: [UInt8] = []
-                wordBytes.reserveCapacity(24)
-
-                while pos < total {
-                    while pos < total && (base[pos] == 0x0A || base[pos] == 0x0D) { pos += 1 }
-                    if pos >= total { break }
-
-                    let wStart = pos
-                    while pos < total && base[pos] != 0x20 && base[pos] != 0x0A && base[pos] != 0x0D { pos += 1 }
-                    let wEnd = pos
-
-                    while pos < total && base[pos] == 0x20 { pos += 1 }
-                    var freq: UInt64 = 0
-                    var hasDigit = false
-                    while pos < total && base[pos] >= 0x30 && base[pos] <= 0x39 {
-                        hasDigit = true
-                        freq = freq &* 10 &+ UInt64(base[pos] - 0x30)
-                        pos += 1
-                    }
-                    while pos < total && base[pos] != 0x0A && base[pos] != 0x0D { pos += 1 }
-
-                    guard hasDigit, wEnd - wStart >= 2 else { continue }
-                    wordBytes.removeAll(keepingCapacity: true)
-                    var validASCII = true
-                    for i in wStart..<wEnd {
-                        let b = base[i]
-                        if b >= 0x41 && b <= 0x5A {
-                            wordBytes.append(b + 32)
-                        } else if b >= 0x61 && b <= 0x7A {
-                            wordBytes.append(b)
-                        } else {
-                            validASCII = false
-                            break
-                        }
-                    }
-                    guard validASCII else { continue }
-
-                    let logF = Float(log10(Double(max(1, freq))))
-                    if maxFreqLog == 0 { maxFreqLog = max(1.0, logF) }
-                    let normPrior = max(0.05, min(1.0, logF / maxFreqLog))
-                    let word = String(decoding: wordBytes, as: UTF8.self)
-                    let curatedForm = curatedForms[word]
-                    if loadedCount < limit || curatedForm != nil {
-                        register(word: curatedForm ?? word, freqPrior: normPrior)
-                    }
-                    loadedCount += 1
+        var maxFreqLog: Float = 0
+        var loadedCount = 0
+        let limit = 16_500
+        var wordBytes: [UInt8] = []
+        wordBytes.reserveCapacity(24)
+        SymSpellDictionary.forEachEntry { bytes, freq in
+            guard bytes.count >= 2 else { return }
+            wordBytes.removeAll(keepingCapacity: true)
+            for b in bytes {
+                if b >= 0x41 && b <= 0x5A {
+                    wordBytes.append(b + 32)
+                } else if b >= 0x61 && b <= 0x7A {
+                    wordBytes.append(b)
+                } else {
+                    return
                 }
             }
+
+            let logF = Float(log10(Double(max(1, freq))))
+            if maxFreqLog == 0 { maxFreqLog = max(1.0, logF) }
+            let normPrior = max(0.05, min(1.0, logF / maxFreqLog))
+            let word = String(decoding: wordBytes, as: UTF8.self)
+            let curatedForm = curatedForms[word]
+            if loadedCount < limit || curatedForm != nil {
+                register(word: curatedForm ?? word, freqPrior: normPrior)
+            }
+            loadedCount += 1
         }
 
         // 2. Curated words missing from the file: contractions and names such as "don't" and "nativekey".
@@ -262,8 +227,10 @@ public final class SwipeTypingEngine: Sendable {
                 // Build ideal polyline connecting the word's key centers (collapse repeated adjacent letters).
                 idealRaw.removeAll(keepingCapacity: true)
                 var valid = true
-                for b in entry.letterIndices {
-                    let k = Int(b)
+                for b in entry.word.utf8 {
+                    let lower = (b >= 65 && b <= 90) ? (b &+ 32) : b
+                    guard lower >= 97 && lower <= 122 else { continue }
+                    let k = Int(lower - 97)
                     guard hasKey[k] else { valid = false; break }
                     let p = keyPos[k]
                     if let prev = idealRaw.last, simd_distance_squared(prev, p) < 1.0 {

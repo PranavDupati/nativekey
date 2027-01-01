@@ -33,9 +33,7 @@ final class KeyboardTopBarView: UIView {
     private var predictionButtons: [UIButton] = []
     private var lastHighlightedSuggestionIndex: Int?
     private var actionButtons: [(action: TopBarAction, button: UIButton, lastHighlighted: Bool, lastDisabled: Bool)] = []
-    private var currentSuggestions: [String] = ["I", "The", "I'm"]
     private var isDarkTheme: Bool = true
-    private var isBubbled: Bool = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -88,8 +86,7 @@ final class KeyboardTopBarView: UIView {
         isSettingsActive: Bool = false
     ) {
         self.isDarkTheme = isDark
-        self.isBubbled = bubbleActions
-        self.currentSuggestions = suggestions.isEmpty ? ["I", "The", "I'm"] : suggestions
+        let currentSuggestions = suggestions.isEmpty ? ["I", "The", "I'm"] : suggestions
 
         let sig = LayoutSignature(
             mode: mode,
@@ -174,7 +171,7 @@ final class KeyboardTopBarView: UIView {
             }
 
             if var config = button.configuration {
-                if isBubbled {
+                if bubbleActions {
                     // Borderless soft frosted circle with crisp solid white SF Symbol, matching
                     // Function Keyboard (by Jake Mor) — same matte translucency as our keycaps.
                     config.cornerStyle = .capsule
@@ -271,7 +268,7 @@ final class KeyboardTopBarView: UIView {
                 if idx > 0 && !sig.bubbleActions {
                     row.addArrangedSubview(makeDivider())
                 }
-                addButton(makeActionButton(for: action, compact: false, bubbled: sig.bubbleActions))
+                addButton(makeActionButton(for: action, bubbled: sig.bubbleActions))
             }
             if sig.showFloatToggle {
                 if !sig.bubbleActions { row.addArrangedSubview(makeDivider()) }
@@ -310,7 +307,7 @@ final class KeyboardTopBarView: UIView {
         bar.distribution = .fill
         bar.spacing = bubbled ? 6 : 2
         for action in actions {
-            let button = makeActionButton(for: action, compact: true, bubbled: bubbled)
+            let button = makeActionButton(for: action, bubbled: bubbled)
             if !bubbled {
                 button.widthAnchor.constraint(equalToConstant: 32).isActive = true
             }
@@ -338,7 +335,6 @@ final class KeyboardTopBarView: UIView {
                 container.addArrangedSubview(makeDivider())
             }
             let button = UIButton(type: .custom) // `.system` fades every title change in from blank.
-            button.tag = index
             button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
             button.titleLabel?.lineBreakMode = .byTruncatingTail
             button.titleLabel?.adjustsFontSizeToFitWidth = true
@@ -378,20 +374,21 @@ final class KeyboardTopBarView: UIView {
         return UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold, scale: .medium)
     }
 
-    private func makeActionButton(for action: TopBarAction, compact: Bool, bubbled: Bool) -> UIButton {
+    private func makeBarButton(
+        systemImage: String,
+        symbolConfig: UIImage.SymbolConfiguration,
+        foreground: UIColor,
+        bubbled: Bool,
+        accessibilityLabel: String,
+        handler: @escaping () -> Void
+    ) -> UIButton {
         let button = UIButton(type: .system)
         var config = UIButton.Configuration.plain()
-        let iconName = bubbled ? action.filledSystemImage : action.systemImage
-        let iconConfig = bubbled
-            ? bubbleSymbolConfiguration(for: action)
-            : UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
-        config.image = UIImage(systemName: iconName, withConfiguration: iconConfig)
+        config.image = UIImage(systemName: systemImage, withConfiguration: symbolConfig)
         config.contentInsets = bubbled
             ? .zero
             : NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
-        config.baseForegroundColor = bubbled
-            ? (isDarkTheme ? .white : UIColor(white: 0.12, alpha: 0.92))
-            : (isDarkTheme ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76))
+        config.baseForegroundColor = foreground
         if bubbled {
             config.cornerStyle = .capsule
             config.background.cornerRadius = 17
@@ -408,50 +405,43 @@ final class KeyboardTopBarView: UIView {
         button.contentHorizontalAlignment = .center
         button.contentVerticalAlignment = .center
         button.configuration = config
-        button.accessibilityLabel = action.title
-        button.addAction(UIAction { [weak self] _ in
-            self?.delegate?.topBarDidTapAction(action)
-        }, for: .touchUpInside)
+        button.accessibilityLabel = accessibilityLabel
+        button.addAction(UIAction { _ in handler() }, for: .touchUpInside)
+        return button
+    }
 
+    private func makeActionButton(for action: TopBarAction, bubbled: Bool) -> UIButton {
+        let button = makeBarButton(
+            systemImage: bubbled ? action.filledSystemImage : action.systemImage,
+            symbolConfig: bubbled
+                ? bubbleSymbolConfiguration(for: action)
+                : UIImage.SymbolConfiguration(pointSize: 15, weight: .medium),
+            foreground: bubbled
+                ? (isDarkTheme ? .white : UIColor(white: 0.12, alpha: 0.92))
+                : (isDarkTheme ? UIColor.white.withAlphaComponent(0.80) : UIColor.black.withAlphaComponent(0.76)),
+            bubbled: bubbled,
+            accessibilityLabel: action.title
+        ) { [weak self] in
+            self?.delegate?.topBarDidTapAction(action)
+        }
         actionButtons.append((action: action, button: button, lastHighlighted: false, lastDisabled: false))
         return button
     }
 
     private func makeFloatToggleButton(isFloating: Bool, bubbled: Bool) -> UIButton {
-        let button = UIButton(type: .system)
-        var config = UIButton.Configuration.plain()
-        let icon = isFloating ? "rectangle.expand.vertical" : "pip.enter"
-        let iconConfig = bubbled
-            ? UIImage.SymbolConfiguration(pointSize: 13.0, weight: .semibold, scale: .medium)
-            : UIImage.SymbolConfiguration(pointSize: 14.5, weight: .medium)
-        config.image = UIImage(systemName: icon, withConfiguration: iconConfig)
-        config.contentInsets = bubbled
-            ? .zero
-            : NSDirectionalEdgeInsets(top: 6, leading: 4, bottom: 6, trailing: 4)
-        config.baseForegroundColor = bubbled
-            ? (isDarkTheme ? .white : UIColor(white: 0.12, alpha: 0.92))
-            : (isDarkTheme ? UIColor.white.withAlphaComponent(0.78) : UIColor.black.withAlphaComponent(0.74))
-        if bubbled {
-            config.cornerStyle = .capsule
-            config.background.cornerRadius = 17
-            config.background.strokeWidth = 0
-            config.background.strokeColor = .clear
-            config.background.backgroundColor = isDarkTheme
-                ? UIColor.white.withAlphaComponent(0.24)
-                : UIColor.white.withAlphaComponent(0.92)
-            button.widthAnchor.constraint(equalToConstant: 34).isActive = true
-            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        } else {
-            button.heightAnchor.constraint(equalToConstant: 34).isActive = true
-        }
-        button.contentHorizontalAlignment = .center
-        button.contentVerticalAlignment = .center
-        button.configuration = config
-        button.accessibilityLabel = isFloating ? "Dock Full Width" : "Compact Floating Keyboard"
-        button.addAction(UIAction { [weak self] _ in
+        makeBarButton(
+            systemImage: isFloating ? "rectangle.expand.vertical" : "pip.enter",
+            symbolConfig: bubbled
+                ? UIImage.SymbolConfiguration(pointSize: 13.0, weight: .semibold, scale: .medium)
+                : UIImage.SymbolConfiguration(pointSize: 14.5, weight: .medium),
+            foreground: bubbled
+                ? (isDarkTheme ? .white : UIColor(white: 0.12, alpha: 0.92))
+                : (isDarkTheme ? UIColor.white.withAlphaComponent(0.78) : UIColor.black.withAlphaComponent(0.74)),
+            bubbled: bubbled,
+            accessibilityLabel: isFloating ? "Dock Full Width" : "Compact Floating Keyboard"
+        ) { [weak self] in
             self?.onToggleFloating?()
-        }, for: .touchUpInside)
-        return button
+        }
     }
 
     private func makeDivider() -> UIView {
