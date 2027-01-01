@@ -22,6 +22,7 @@ public enum KeyKind: Equatable, Sendable {
     case space
     case returnKey
     case dismiss
+    case shortcut(TopBarAction)
 }
 
 public struct KeySpec: Identifiable, Equatable, Sendable {
@@ -112,10 +113,13 @@ public enum KeyboardLayoutData {
         shiftState: ShiftState,
         showCommaAndPeriod: Bool,
         showNumberRow: Bool = false,
+        leftSpaceAction: SpaceSideKeyAction = .comma,
+        rightSpaceAction: SpaceSideKeyAction = .period,
         returnLabel: String = "Search",
         returnSystemImage: String? = "magnifyingglass"
     ) -> [[KeySpec]] {
         let isUpper = shiftState != .lowercase
+        let showSideSlots = showCommaAndPeriod || leftSpaceAction != .comma || rightSpaceAction != .period
 
         switch page {
         case .letters:
@@ -132,7 +136,9 @@ public enum KeyboardLayoutData {
             let r4 = bottomRow(
                 leftMode: .modeSwitch(target: .numbers, label: "123"),
                 leftLabel: "123",
-                showCommaAndPeriod: showCommaAndPeriod,
+                showCommaAndPeriod: showSideSlots,
+                leftSpaceAction: leftSpaceAction,
+                rightSpaceAction: rightSpaceAction,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
@@ -152,7 +158,7 @@ public enum KeyboardLayoutData {
                 leftMode: .modeSwitch(target: .letters, label: "ABC"),
                 leftLabel: "ABC",
                 showCommaAndPeriod: false,
-                matchLettersOuterWidths: showCommaAndPeriod,
+                matchLettersOuterWidths: showSideSlots,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
@@ -174,7 +180,7 @@ public enum KeyboardLayoutData {
                 leftMode: .modeSwitch(target: .letters, label: "ABC"),
                 leftLabel: "ABC",
                 showCommaAndPeriod: false,
-                matchLettersOuterWidths: showCommaAndPeriod,
+                matchLettersOuterWidths: showSideSlots,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
@@ -298,11 +304,46 @@ public enum KeyboardLayoutData {
         )
     }
 
+    private static func sideKeySpec(id: String, action: SpaceSideKeyAction) -> KeySpec {
+        switch action {
+        case .comma:
+            return KeySpec(
+                id: id,
+                kind: .comma,
+                label: ",",
+                flickLabel: "!",
+                widthWeight: 0.90,
+                alternatives: longPressAlternatives[","] ?? []
+            )
+        case .period:
+            return KeySpec(
+                id: id,
+                kind: .period,
+                label: ".",
+                flickLabel: "?",
+                widthWeight: 0.90,
+                alternatives: longPressAlternatives["."] ?? []
+            )
+        default:
+            let topAction = action.topBarAction ?? .clipboard
+            return KeySpec(
+                id: "\(id)-\(topAction.rawValue)",
+                kind: .shortcut(topAction),
+                label: "",
+                systemImage: topAction.systemImage,
+                widthWeight: 0.90,
+                isSecondary: true
+            )
+        }
+    }
+
     private static func bottomRow(
         leftMode: KeyKind,
         leftLabel: String,
         showCommaAndPeriod: Bool,
         matchLettersOuterWidths: Bool = false,
+        leftSpaceAction: SpaceSideKeyAction = .comma,
+        rightSpaceAction: SpaceSideKeyAction = .period,
         returnLabel: String,
         returnSystemImage: String?
     ) -> [KeySpec] {
@@ -312,16 +353,7 @@ public enum KeyboardLayoutData {
         ]
 
         if showCommaAndPeriod {
-            row.append(
-                KeySpec(
-                    id: "comma",
-                    kind: .comma,
-                    label: ",",
-                    flickLabel: "!",
-                    widthWeight: 0.90,
-                    alternatives: longPressAlternatives[","] ?? []
-                )
-            )
+            row.append(sideKeySpec(id: "spaceLeft", action: leftSpaceAction))
         }
 
         let spaceWeight: Double = showCommaAndPeriod ? 4.65 : (matchLettersOuterWidths ? 6.45 : 5.15)
@@ -335,16 +367,7 @@ public enum KeyboardLayoutData {
         )
 
         if showCommaAndPeriod {
-            row.append(
-                KeySpec(
-                    id: "period",
-                    kind: .period,
-                    label: ".",
-                    flickLabel: "?",
-                    widthWeight: 0.90,
-                    alternatives: longPressAlternatives["."] ?? []
-                )
-            )
+            row.append(sideKeySpec(id: "spaceRight", action: rightSpaceAction))
         }
 
         row.append(

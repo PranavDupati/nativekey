@@ -24,6 +24,7 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool)
     func settingsDrawerDidToggleShowTopBar(_ enabled: Bool)
     func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool)
+    func settingsDrawerDidSetSpaceSideKey(_ action: SpaceSideKeyAction, placement: ShortcutPlacement)
     func settingsDrawerDidClose()
 }
 
@@ -85,9 +86,12 @@ final class SettingsDrawerView: UIView {
     private let bubbleBarSwitch = UISwitch()
     private let shortcutsHeader = DrawerSectionHeader(title: "Shortcuts")
     private let shortcutsCard = DrawerGroupedCard()
+    private let spaceSideHeader = DrawerSectionHeader(title: "Spacebar Keys")
+    private let spaceSideCard = DrawerGroupedCard()
     private var topBarModeRowContainer: UIView?
     private var bubbleBarRowView: UIView?
     private var shortcutControls: [(action: TopBarAction, icon: UIImageView, control: UISegmentedControl)] = []
+    private var spaceSideControls: [(action: SpaceSideKeyAction, icon: UIImageView, label: UILabel, control: UISegmentedControl)] = []
 
     private var primaryLabels: [UILabel] = []
 
@@ -356,10 +360,18 @@ final class SettingsDrawerView: UIView {
             shortcutsCard.addRow(built.row, leadingSeparatorInset: 38)
         }
 
+        // Single grouped card for Spacebar-side shortcuts (shown when Top Bar is disabled)
+        for action in SpaceSideKeyAction.allCases {
+            let built = makeSpaceSideRow(for: action)
+            spaceSideCard.addRow(built.row, leadingSeparatorInset: 38)
+        }
+
         topBarStack.addArrangedSubview(styleCard)
         topBarStack.setCustomSpacing(DrawerMetrics.sectionSpacing, after: styleCard)
         topBarStack.addArrangedSubview(shortcutsHeader)
         topBarStack.addArrangedSubview(shortcutsCard)
+        topBarStack.addArrangedSubview(spaceSideHeader)
+        topBarStack.addArrangedSubview(spaceSideCard)
     }
 
     private func makeShortcutRow(for action: TopBarAction) -> (row: UIView, icon: UIImageView, label: UILabel, control: UISegmentedControl) {
@@ -407,6 +419,54 @@ final class SettingsDrawerView: UIView {
 
         primaryLabels.append(label)
         shortcutControls.append((action: action, icon: icon, control: seg))
+        return (row, icon, label, seg)
+    }
+
+    private func makeSpaceSideRow(for action: SpaceSideKeyAction) -> (row: UIView, icon: UIImageView, label: UILabel, control: UISegmentedControl) {
+        let row = UIView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let glyphName = action.topBarAction?.filledSystemImage
+        let icon = UIImageView(
+            image: glyphName.flatMap {
+                UIImage(systemName: $0, withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold))
+            }
+        )
+        icon.contentMode = .scaleAspectFit
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(icon)
+
+        let label = UILabel()
+        label.text = action.title
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(label)
+
+        let seg = UISegmentedControl(items: ["Off", "L", "R"])
+        seg.translatesAutoresizingMaskIntoConstraints = false
+        seg.addAction(UIAction { [weak self, weak seg] _ in
+            guard let self, let seg,
+                  let placement = ShortcutPlacement(rawValue: seg.selectedSegmentIndex) else { return }
+            self.delegate?.settingsDrawerDidSetSpaceSideKey(action, placement: placement)
+        }, for: .valueChanged)
+        row.addSubview(seg)
+
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: DrawerMetrics.rowHeight),
+            icon.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            icon.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            icon.widthAnchor.constraint(equalToConstant: 18),
+            label.leadingAnchor.constraint(equalTo: icon.trailingAnchor, constant: 8),
+            label.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            label.trailingAnchor.constraint(lessThanOrEqualTo: seg.leadingAnchor, constant: -8),
+            seg.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            seg.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            seg.widthAnchor.constraint(equalToConstant: 102),
+            seg.heightAnchor.constraint(equalToConstant: 24)
+        ])
+
+        primaryLabels.append(label)
+        spaceSideControls.append((action: action, icon: icon, label: label, control: seg))
         return (row, icon, label, seg)
     }
 
@@ -488,6 +548,8 @@ final class SettingsDrawerView: UIView {
         styleCard.apply(palette: palette)
         shortcutsHeader.apply(palette: palette)
         shortcutsCard.apply(palette: palette)
+        spaceSideHeader.apply(palette: palette)
+        spaceSideCard.apply(palette: palette)
 
         for label in primaryLabels {
             label.textColor = palette.primaryText
@@ -526,8 +588,24 @@ final class SettingsDrawerView: UIView {
         topBarModeRowContainer?.isUserInteractionEnabled = barEnabled
         bubbleBarRowView?.alpha = barEnabled ? 1.0 : 0.42
         bubbleBarRowView?.isUserInteractionEnabled = barEnabled
+        shortcutsHeader.isHidden = !barEnabled
+        shortcutsCard.isHidden = !barEnabled
+        spaceSideHeader.isHidden = barEnabled
+        spaceSideCard.isHidden = barEnabled
         shortcutsCard.alpha = barEnabled ? 1.0 : 0.42
         shortcutsCard.isUserInteractionEnabled = barEnabled
+
+        for entry in spaceSideControls {
+            DrawerStyle.apply(to: entry.control, palette: palette, fontSize: 11)
+            if settings.leftSpaceSideKey == entry.action {
+                entry.control.selectedSegmentIndex = ShortcutPlacement.left.rawValue
+            } else if settings.rightSpaceSideKey == entry.action {
+                entry.control.selectedSegmentIndex = ShortcutPlacement.right.rawValue
+            } else {
+                entry.control.selectedSegmentIndex = ShortcutPlacement.off.rawValue
+            }
+            entry.icon.tintColor = entry.control.selectedSegmentIndex == 0 ? palette.tertiaryText : palette.primaryText
+        }
 
         autoCapSwitch.isOn = settings.autoCapitalize
         doubleSpaceSwitch.isOn = settings.doubleSpacePeriod

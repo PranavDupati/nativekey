@@ -790,6 +790,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             shiftState: shiftState,
             showCommaAndPeriod: settings.showCommaAndPeriod,
             showNumberRow: settings.showNumberRow,
+            leftSpaceAction: settings.showTopBar ? .comma : settings.leftSpaceSideKey,
+            rightSpaceAction: settings.showTopBar ? .period : settings.rightSpaceSideKey,
             returnLabel: ret.label,
             returnSystemImage: ret.image
         )
@@ -1003,10 +1005,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
             let rowAvailableWidth = activeWidth - rowLeadingInset - rowTrailingInset
-            let isMatchedBottomRow = !useFullPadLayout && settings.showCommaAndPeriod && currentPage != .letters && rowIdx == rowCount - 1 && specs.count == 3
+            let totalWeight = specs.reduce(0.0) { $0 + $1.widthWeight }
+            let isMatchedBottomRow = !useFullPadLayout && currentPage != .letters && rowIdx == rowCount - 1 && specs.count == 3 && abs(totalWeight - 9.65) < 0.01
             let referenceGapCount = isMatchedBottomRow ? 4 : max(0, specs.count - 1)
             let totalGaps = horizontalGap * CGFloat(referenceGapCount)
-            let totalWeight = specs.reduce(0.0) { $0 + $1.widthWeight }
             let unitWidth = (rowAvailableWidth - totalGaps) / CGFloat(totalWeight)
             let extraSpaceWidth = isMatchedBottomRow ? horizontalGap * 2 : 0
 
@@ -1237,7 +1239,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     self.presentModeMenu(for: live.initialKey)
                 }
 
-            case .shift, .returnKey, .dismiss:
+            case .shift, .returnKey, .dismiss, .shortcut:
                 // Native iOS 27 shows press-down scale only on modifier/action keys.
                 break
             }
@@ -1245,6 +1247,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func commitRollover(_ existing: TouchSession, incomingTouch: UITouch) {
+        if case .shortcut = existing.initialKey.spec.kind { return }
         guard !existing.committed && existing.mode != .cursorScrub && existing.mode != .modeMenu && existing.initialKey.spec.kind != .dismiss else { return }
         // A pinch takes this one back.
         switch existing.initialKey.spec.kind {
@@ -1674,6 +1677,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         case .dismiss:
             dismissKeyboard()
+
+        case .shortcut(let action):
+            topBarDidTapAction(action)
 
         case .modeSwitch(let target, _):
             showPage(target)
@@ -2588,29 +2594,47 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         hideCallout()
 
         let showOneHanded = (!isRegularPad && traitCollection.verticalSizeClass != .compact)
-        let menuWidth: CGFloat = showOneHanded ? 214 : 186
-        let menuHeight: CGFloat = showOneHanded ? 98 : 52
+        let menuWidth: CGFloat = showOneHanded ? 220 : 190
+        let menuHeight: CGFloat = showOneHanded ? 104 : 56
+        let cornerRadius: CGFloat = 26
         let keyRect = keyView.convert(keyView.bounds, to: view)
         let x = max(6, min(view.bounds.width - menuWidth - 6, keyRect.minX))
         let y = max(4, keyRect.minY - menuHeight - 8)
 
+        // Outer shadow host (unclipped) + inner Liquid Glass surface (clipped continuous capsule).
         let card = UIView(frame: CGRect(x: x, y: y, width: menuWidth, height: menuHeight))
-        card.layer.cornerRadius = 22
-        card.layer.cornerCurve = .continuous
-        card.layer.borderWidth = 0.6
-        card.layer.borderColor = isDarkTheme
-            ? UIColor.white.withAlphaComponent(0.18).cgColor
-            : UIColor.black.withAlphaComponent(0.10).cgColor
-        card.backgroundColor = isDarkTheme
-            ? UIColor(white: 0.22, alpha: 0.94)
-            : UIColor.white.withAlphaComponent(0.95)
+        card.backgroundColor = .clear
         card.layer.shadowColor = UIColor.black.cgColor
-        card.layer.shadowOpacity = isDarkTheme ? 0.42 : 0.18
-        card.layer.shadowOffset = CGSize(width: 0, height: 8)
-        card.layer.shadowRadius = 18
+        card.layer.shadowOpacity = isDarkTheme ? 0.44 : 0.20
+        card.layer.shadowOffset = CGSize(width: 0, height: 10)
+        card.layer.shadowRadius = 22
+        card.layer.shadowPath = UIBezierPath(roundedRect: card.bounds, cornerRadius: cornerRadius).cgPath
+
+        let effect: UIVisualEffect
+        if #available(iOS 26.0, *), settings.useNativeGlassEffect {
+            let glass = UIGlassEffect(style: .regular)
+            glass.isInteractive = false
+            glass.tintColor = isDarkTheme
+                ? UIColor(white: 0.14, alpha: 0.32)
+                : UIColor(white: 0.96, alpha: 0.38)
+            effect = glass
+        } else {
+            effect = UIBlurEffect(style: isDarkTheme ? .systemChromeMaterialDark : .systemChromeMaterialLight)
+        }
+        let glassView = UIVisualEffectView(effect: effect)
+        glassView.frame = card.bounds
+        glassView.layer.cornerRadius = cornerRadius
+        glassView.layer.cornerCurve = .continuous
+        glassView.clipsToBounds = true
+        glassView.layer.borderWidth = 0.5
+        glassView.layer.borderColor = isDarkTheme
+            ? UIColor.white.withAlphaComponent(0.24).cgColor
+            : UIColor.white.withAlphaComponent(0.75).cgColor
+        card.addSubview(glassView)
+        let host = glassView.contentView
 
         // Row 1: Settings…
-        let settingsRow = UIView(frame: CGRect(x: 8, y: 8, width: menuWidth - 16, height: 36))
+        let settingsRow = UIView(frame: CGRect(x: 8, y: 10, width: menuWidth - 16, height: 36))
         settingsRow.layer.cornerRadius = 18
         settingsRow.layer.cornerCurve = .continuous
         let settingsLabel = UILabel(frame: settingsRow.bounds.insetBy(dx: 14, dy: 0))
@@ -2618,13 +2642,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settingsLabel.font = .systemFont(ofSize: 16, weight: .regular)
         settingsLabel.textColor = isDarkTheme ? .white : .label
         settingsRow.addSubview(settingsLabel)
-        card.addSubview(settingsRow)
+        host.addSubview(settingsRow)
         modeMenuTargets.append((item: .settings, view: settingsRow))
 
         // Row 2: One-Handed Left / Full / Right icon strip (matches native iOS 27).
         if showOneHanded {
             let modes = OneHandedMode.allCases
-            let rowY: CGFloat = 50
+            let rowY: CGFloat = 54
             let rowW = menuWidth - 16
             let itemW = floor(rowW / CGFloat(modes.count))
             let iconConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .regular)
@@ -2637,7 +2661,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 icon.image = UIImage(systemName: mode.systemImage, withConfiguration: iconConfig)
                 icon.tintColor = isDarkTheme ? .white : .label
                 pill.addSubview(icon)
-                card.addSubview(pill)
+                host.addSubview(pill)
                 modeMenuTargets.append((item: .oneHanded(mode), view: pill))
             }
         }
@@ -2672,11 +2696,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func updateModeMenuHighlight() {
         let activeFill = isDarkTheme
-            ? UIColor.white.withAlphaComponent(0.24)
-            : UIColor.black.withAlphaComponent(0.11)
+            ? UIColor.white.withAlphaComponent(0.16)
+            : UIColor.black.withAlphaComponent(0.08)
         let hoverFill = isDarkTheme
-            ? UIColor.white.withAlphaComponent(0.32)
-            : UIColor.systemBlue.withAlphaComponent(0.18)
+            ? UIColor.white.withAlphaComponent(0.24)
+            : UIColor.black.withAlphaComponent(0.14)
         for target in modeMenuTargets {
             if highlightedModeMenuItem == target.item {
                 target.view.backgroundColor = hoverFill
@@ -3065,6 +3089,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settings.showTopBar = enabled
         SharedStore.shared.saveSettings(settings)
         applyHeightConstraint()
+        rebuildKeys()
         settingsDrawer.update(settings: settings, isDark: isDarkTheme)
         refreshTopBar()
     }
@@ -3073,6 +3098,23 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         settings.bubbleTopBarActions = enabled
         SharedStore.shared.saveSettings(settings)
         refreshTopBar()
+    }
+
+    func settingsDrawerDidSetSpaceSideKey(_ action: SpaceSideKeyAction, placement: ShortcutPlacement) {
+        switch placement {
+        case .off:
+            if settings.leftSpaceSideKey == action { settings.leftSpaceSideKey = .comma }
+            if settings.rightSpaceSideKey == action { settings.rightSpaceSideKey = .period }
+        case .left:
+            if settings.rightSpaceSideKey == action { settings.rightSpaceSideKey = .period }
+            settings.leftSpaceSideKey = action
+        case .right:
+            if settings.leftSpaceSideKey == action { settings.leftSpaceSideKey = .comma }
+            settings.rightSpaceSideKey = action
+        }
+        SharedStore.shared.saveSettings(settings)
+        rebuildKeys()
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
     }
 
     func settingsDrawerDidClose() {

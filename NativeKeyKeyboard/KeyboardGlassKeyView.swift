@@ -183,6 +183,9 @@ final class KeyboardGlassKeyView: UIView {
             case .dismiss:
                 pointSize = 20.5
                 weight = .regular
+            case .shortcut:
+                pointSize = 17.5
+                weight = .regular
             default:
                 pointSize = 20.5
                 weight = .regular
@@ -378,6 +381,7 @@ final class KeyboardGlassKeyView: UIView {
         case .space: return "Space"
         case .returnKey: return "Return"
         case .dismiss: return "Dismiss Keyboard"
+        case .shortcut(let action): return action.title
         }
     }
 }

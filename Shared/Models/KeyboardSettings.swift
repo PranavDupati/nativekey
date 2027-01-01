@@ -51,11 +51,67 @@ public enum AutocorrectIntensity: String, Codable, CaseIterable, Identifiable, S
     }
 }
 
+public enum SpaceSideKeyAction: String, Codable, CaseIterable, Identifiable, Sendable {
+    case comma
+    case period
+    case clipboard
+    case dismiss
+    case emoji
+    case undo
+    case redo
+    case paste
+    case copy
+    case settings
+    case cursorLeft
+    case cursorRight
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .comma: return "Comma (,)"
+        case .period: return "Period (.)"
+        case .clipboard: return "Clipboard"
+        case .dismiss: return "Hide Keyboard"
+        case .emoji: return "Emoji"
+        case .undo: return "Undo"
+        case .redo: return "Redo"
+        case .paste: return "Paste"
+        case .copy: return "Copy"
+        case .settings: return "Settings"
+        case .cursorLeft: return "Cursor Left"
+        case .cursorRight: return "Cursor Right"
+        }
+    }
+
+    public var topBarAction: TopBarAction? {
+        switch self {
+        case .comma, .period: return nil
+        case .clipboard: return .clipboard
+        case .dismiss: return .dismiss
+        case .emoji: return .emoji
+        case .undo: return .undo
+        case .redo: return .redo
+        case .paste: return .paste
+        case .copy: return .copy
+        case .settings: return .settings
+        case .cursorLeft: return .cursorLeft
+        case .cursorRight: return .cursorRight
+        }
+    }
+
+    public var systemImage: String? {
+        topBarAction?.systemImage
+    }
+}
+
 public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var showTopBar: Bool = true
     public var topBarMode: TopBarDisplayMode = .hybrid
     public var leftPinnedActions: [TopBarAction] = [.clipboard]
     public var rightPinnedActions: [TopBarAction] = [.undo]
+    public var leftSpaceSideKey: SpaceSideKeyAction = .comma
+    public var rightSpaceSideKey: SpaceSideKeyAction = .period
     public var appearance: KeyboardAppearancePreference = .system
     public var showCommaAndPeriod: Bool = true
     public var showNumberRow: Bool = true
@@ -102,6 +158,8 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         topBarMode = (try? values.decodeIfPresent(TopBarDisplayMode.self, forKey: .topBarMode)) ?? topBarMode
         leftPinnedActions = (try? values.decodeIfPresent([TopBarAction].self, forKey: .leftPinnedActions)) ?? leftPinnedActions
         rightPinnedActions = (try? values.decodeIfPresent([TopBarAction].self, forKey: .rightPinnedActions)) ?? rightPinnedActions
+        leftSpaceSideKey = (try? values.decodeIfPresent(SpaceSideKeyAction.self, forKey: .leftSpaceSideKey)) ?? leftSpaceSideKey
+        rightSpaceSideKey = (try? values.decodeIfPresent(SpaceSideKeyAction.self, forKey: .rightSpaceSideKey)) ?? rightSpaceSideKey
         appearance = (try? values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance)) ?? appearance
         showCommaAndPeriod = (try? values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod)) ?? showCommaAndPeriod
         showNumberRow = (try? values.decodeIfPresent(Bool.self, forKey: .showNumberRow)) ?? showNumberRow

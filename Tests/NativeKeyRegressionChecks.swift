@@ -50,6 +50,22 @@ struct NativeKeyRegressionChecks {
                 precondition(abs(totalWeight - letterTotal) < 0.0001)
             }
         }
+        // Custom spacebar-side shortcuts keep exact 0.90 weights and decode safely with defaults.
+        let customRows = KeyboardLayoutData.rows(
+            for: .letters,
+            shiftState: .lowercase,
+            showCommaAndPeriod: false,
+            showNumberRow: true,
+            leftSpaceAction: .clipboard,
+            rightSpaceAction: .dismiss
+        )
+        precondition(customRows[4].count == 5)
+        precondition(customRows[4][1].kind == .shortcut(.clipboard))
+        precondition(customRows[4][3].kind == .shortcut(.dismiss))
+        precondition(customRows[4][1].widthWeight == 0.90 && customRows[4][3].widthWeight == 0.90)
+        precondition(customRows[4].reduce(0.0) { $0 + $1.widthWeight } == 9.65)
+        let defaultSideSettings = try JSONDecoder().decode(KeyboardSettings.self, from: Data("{}".utf8))
+        precondition(defaultSideSettings.leftSpaceSideKey == .comma && defaultSideSettings.rightSpaceSideKey == .period)
 
         let history = TextHistoryTracker()
         history.recordInsert("hello")

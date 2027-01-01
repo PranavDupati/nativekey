@@ -731,6 +731,9 @@ public struct NativeKeyPreviewKeyboard: View {
         case .dismiss:
             showToast("Dismiss keyboard tapped")
 
+        case .shortcut(let action):
+            performTopBarAction(action)
+
         case .modeSwitch(let target, _):
             currentPage = target
         }
