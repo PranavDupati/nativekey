@@ -120,6 +120,40 @@ struct NativeKeyRegressionChecks {
             print("  neural swipe '\(target)' -> \(res) (\(String(format: "%.2f", ms)) ms)")
         }
 
+        // Security regression suite: fuzz/corrupt binary model & bigram parsers, DoS bounds, non-finite weights.
+        precondition(!NeuralSwipeEngine.validateModelBytes(Data()))
+        precondition(!NeuralSwipeEngine.validateModelBytes(Data("FAKE".utf8)))
+        precondition(!NeuralSwipeEngine.validateModelBytes(Data(repeating: 0xFF, count: 64)))
+        if let modelData = try? Data(contentsOf: URL(fileURLWithPath: "swipe-model.bin")) {
+            precondition(NeuralSwipeEngine.validateModelBytes(modelData, verifyHash: true))
+            var tampered = modelData
+            tampered[tampered.count - 1] ^= 0x01
+            precondition(!NeuralSwipeEngine.validateModelBytes(tampered, verifyHash: true))
+            // Inject NaN into a weight float and confirm parser rejects it.
+            var nanModel = modelData
+            nanModel[100] = 0xFF; nanModel[101] = 0xFF; nanModel[102] = 0xFF; nanModel[103] = 0x7F
+            precondition(!NeuralSwipeEngine.validateModelBytes(nanModel, verifyHash: false))
+        }
+        precondition(!BigramLanguageModel.validateBytes(Data()))
+        precondition(!BigramLanguageModel.validateBytes(Data("NKBG\u{01}\u{00}\u{00}\u{00}\u{FF}\u{FF}\u{FF}\u{FF}\u{00}\u{00}\u{00}\u{00}\u{00}\u{00}\u{00}\u{00}".utf8)))
+        precondition(bgm.normalizedScore(previousWord: String(repeating: "a", count: 50_000), word: "the") == 0.0)
+        precondition(ctxEngine.correction(for: String(repeating: "x", count: 50_000), previousWord: "the") == nil)
+        precondition(ctxEngine.correction(for: "teh\0", previousWord: "in") == nil)
+        let hugeGuesses = (0..<200).map { "guess\($0)" }
+        _ = ctxEngine.correction(for: "teh", previousWord: "in", systemGuesses: hugeGuesses)
+        // Adversarial 10,000-sample swipe trace & NaN coordinate must never crash.
+        let hugeTrace: [NeuralSwipeEngine.TouchSample] = (0..<10_000).map { (i: Int) in
+            let px: CGFloat = CGFloat(i % 400)
+            let py: CGFloat = CGFloat((i / 400) * 5)
+            return NeuralSwipeEngine.TouchSample(point: CGPoint(x: px, y: py), timeMs: Double(i))
+        }
+        _ = neural.decode(samples: hugeTrace, keyFrames: qwertyFrames, maxResults: 3)
+        let nanTrace = [
+            NeuralSwipeEngine.TouchSample(point: CGPoint(x: Double.nan, y: 10), timeMs: 0),
+            NeuralSwipeEngine.TouchSample(point: CGPoint(x: 100, y: 10), timeMs: 16)
+        ]
+        precondition(neural.decode(samples: nanTrace, keyFrames: qwertyFrames, maxResults: 3).isEmpty)
+
         let history = TextHistoryTracker()
         history.recordInsert("hello")
         history.recordReplacement(of: "hello", with: "help ")

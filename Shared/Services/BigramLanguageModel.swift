@@ -57,16 +57,34 @@ public final class BigramLanguageModel: Sendable {
         }
     }
 
+    public static func validateBytes(_ data: Data) -> Bool {
+        guard data.count >= 20, data.count <= 16 * 1024 * 1024 else { return false }
+        return data.withUnsafeBytes { raw in
+            guard raw[0] == 0x4E, raw[1] == 0x4B, raw[2] == 0x42, raw[3] == 0x47 else { return false }
+            let version = raw.loadUnaligned(fromByteOffset: 4, as: UInt32.self).littleEndian
+            let cnt = Int(raw.loadUnaligned(fromByteOffset: 8, as: UInt32.self).littleEndian)
+            let (tableBytes, overflow) = cnt.multipliedReportingOverflow(by: 8)
+            guard version == 1, cnt > 0, cnt <= 1_000_000, !overflow, raw.count == 20 + tableBytes else { return false }
+            let lo = Float(bitPattern: raw.loadUnaligned(fromByteOffset: 12, as: UInt32.self).littleEndian)
+            let hi = Float(bitPattern: raw.loadUnaligned(fromByteOffset: 16, as: UInt32.self).littleEndian)
+            return lo.isFinite && hi.isFinite && hi >= lo
+        }
+    }
+
     private static func findResourceURL() -> URL? {
         if let url = Bundle.main.url(forResource: "bigrams_en", withExtension: "bin") {
             return url
         }
+        #if DEBUG || !os(iOS)
         let localCandidates = [
             URL(fileURLWithPath: "Shared/Resources/bigrams_en.bin"),
             URL(fileURLWithPath: "bigrams_en.bin"),
             URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("bigrams_en.bin")
         ]
         return localCandidates.first(where: { FileManager.default.fileExists(atPath: $0.path) })
+        #else
+        return nil
+        #endif
     }
 
     /// Returns normalized bigram strength in `0.0...1.0` (`0.0` if pair is unseen).
@@ -86,7 +104,9 @@ public final class BigramLanguageModel: Sendable {
 
     @inline(__always)
     private func lookupQuantized(previousWord: String, word: String) -> UInt16 {
-        guard count > 0, let data, !previousWord.isEmpty, !word.isEmpty else { return 0 }
+        guard count > 0, let data,
+              !previousWord.isEmpty, previousWord.utf8.count <= 64,
+              !word.isEmpty, word.utf8.count <= 64 else { return 0 }
         let targetHash = Self.fnv52Pair(previousWord, word)
         return data.withUnsafeBytes { raw in
             var lo = 0

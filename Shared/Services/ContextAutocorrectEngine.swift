@@ -44,13 +44,21 @@ public final class ContextAutocorrectEngine: Sendable {
         systemGuesses: [String] = [],
         isSystemValid: Bool? = nil
     ) -> String? {
-        guard intensity != .off, word.count >= 1, word.count <= 40 else { return nil }
+        guard intensity != .off,
+              word.count >= 1, word.count <= 40,
+              !word.unicodeScalars.contains(where: { $0.value < 0x20 }) else { return nil }
+        let safePreviousWord: String? = {
+            guard let previousWord, previousWord.count <= 40,
+                  !previousWord.unicodeScalars.contains(where: { $0.value < 0x20 }) else { return nil }
+            return previousWord
+        }()
+        let boundedGuesses = systemGuesses.prefix(12)
 
         // 1. Primary SymSpell + contraction + context-cue engine handles exact known rules & safety guards.
         let primary = AutocorrectEngine.shared.correction(
             for: word,
             intensity: intensity,
-            previousWord: previousWord,
+            previousWord: safePreviousWord,
             isProtected: { candidate in
                 if let valid = isSystemValid, valid {
                     let lower = candidate.lowercased()
@@ -66,7 +74,7 @@ public final class ContextAutocorrectEngine: Sendable {
 
         // Short-circuit obvious contractions/known exact typos when primary matched immediately.
         let lower = word.lowercased()
-        let prevLower = previousWord?.lowercased()
+        let prevLower = safePreviousWord?.lowercased()
         let hasBigramContext = (prevLower?.isEmpty == false)
 
         // If the word is already confirmed valid by UITextChecker and primary found nothing, trust it.
@@ -74,11 +82,11 @@ public final class ContextAutocorrectEngine: Sendable {
             return nil
         }
 
-        // 2. Build unified candidate pool (SymSpell primary + Apple UITextChecker guesses).
+        // 2. Build unified candidate pool (SymSpell primary + bounded Apple UITextChecker guesses).
         var candidates: [String] = []
-        candidates.reserveCapacity(systemGuesses.count + 2)
+        candidates.reserveCapacity(boundedGuesses.count + 2)
         if let primary { candidates.append(primary) }
-        for g in systemGuesses {
+        for g in boundedGuesses {
             if !g.isEmpty, g.lowercased() != lower, !candidates.contains(where: { $0.caseInsensitiveCompare(g) == .orderedSame }) {
                 candidates.append(g)
             }

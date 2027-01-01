@@ -35,7 +35,7 @@ struct ClipboardHistoryView: View {
 
                     #if canImport(UIKit)
                     Button {
-                        if let clip = UIPasteboard.general.string {
+                        if UIPasteboard.general.hasStrings, let clip = UIPasteboard.general.string {
                             _ = save(clip, source: "Clipboard")
                         } else {
                             alertInfo = ("Clip not saved", "No text to save.")

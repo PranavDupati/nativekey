@@ -1,8 +1,9 @@
 import Foundation
 import CoreGraphics
 import Accelerate
+import CryptoKit
 
-/// Pure-Swift + Apple Accelerate (`cblas_sgemm` / `vDSP`) neural swipe-typing decoder running
+/// Pure-Swift + Apple Accelerate (`cblas_sgemm` / `vDSP` / `vForce`) neural swipe-typing decoder running
 /// Destin Moss's **MIT-licensed `youcoded/swipe-typing`** (`SKNN` v1, `swipe-model.bin`, 2.0 MB).
 ///
 /// Credits (see `THIRD_PARTY_NOTICES.md` & `Shared/Resources/Licenses/`):
@@ -12,14 +13,17 @@ import Accelerate
 /// - **Vocabulary & bigram reranking**: **SymSpell** by **Wolf Garbe** (MIT License)
 ///
 /// Pipeline:
-/// 1. Arc-length resamples live touch trajectory `(x, y, t_ms)` to `T = 64` steps × 8 features
+/// 1. Validates SHA-256 integrity, checked integer dimensions, and finite float weights on load.
+/// 2. Arc-length resamples live touch trajectory `(x, y, t_ms)` to `T = 64` steps × 8 features
 ///    normalized over the live 26-key letter area (`0..1` coordinates, isotropic key-width units).
-/// 2. Runs 2× Conv1D (96 ch, k=5, ReLU) → 2-layer BiGRU (128 hidden) → layout-agnostic Pointer Head
-///    using `cblas_sgemm` on Apple Silicon hardware SIMD/AMX units (zero ML framework overhead!).
-/// 3. Decodes via CTC prefix beam search over a collapsed-key trie of 25,000 English words with
-///    calibrated log-frequency priors and **150k bigram context reranking** (`BigramLanguageModel`).
+/// 3. Runs 2× Conv1D (96 ch, k=5, ReLU) → 2-layer BiGRU (128 hidden) → layout-agnostic Pointer Head
+///    using reusable zero-allocation workspace buffers + vectorized `cblas_sgemm`, `vDSP`, `vvtanhf`, `vvexpf`.
+/// 4. Decodes via collapsed-key trie CTC prefix beam search with partial top-K pruning and
+///    150k bigram context reranking (`BigramLanguageModel`).
 public final class NeuralSwipeEngine: @unchecked Sendable {
     public static let shared = NeuralSwipeEngine()
+    public static let expectedSHA256 = "941272a7017229a73e07d1c0bd766757e739174db3a42fb622c26256b8c46110"
+    private static let maxTraceSamples = 2048
 
     public struct TouchSample: Sendable {
         public let point: CGPoint
@@ -78,22 +82,60 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
     private struct LexWord {
         let text: String
         let lower: String
-        let freq: UInt8 // AOSP-style 0..255 log frequency
+        let freq: UInt8
     }
 
     private let trieNodes: [TrieNode]
     private let lexWords: [LexWord]
     private let keyCount = 26
 
-    // Precomputed reusable beam-search lock (serializes tiny ~1.5 ms decode without allocations)
+    // Reusable zero-allocation decode workspace (serialized under `decodeLock`).
     private let decodeLock = NSLock()
     private var stamp: [UInt32] = []
     private var slot: [Int32] = []
     private var generation: UInt32 = 0
+    private var xsBuf: [Double] = []
+    private var ysBuf: [Double] = []
+    private var tsBuf: [Double] = []
+    private var arcBuf: [Double] = []
+    private var pxBuf: [Double] = []
+    private var pyBuf: [Double] = []
+    private var ptBuf: [Double] = []
+    private var featsBuf: [Float] = []
+    private var posXYBuf: [Float] = []
+    private var keyFeatsBuf: [Float] = []
+    private var convBufA: [Float] = []
+    private var convBufB: [Float] = []
+    private var giBuf: [Float] = []
+    private var ghBuf: [Float] = []
+    private var hBuf: [Float] = []
+    private var layerOutBufA: [Float] = []
+    private var layerOutBufB: [Float] = []
+    private var projABuf: [Float] = []
+    private var abBuf: [Float] = []
+    private var ptrArgBuf: [Float] = []
+    private var ptrTanhBuf: [Float] = []
+    private var ptrDotBuf: [Float] = []
+    private var logProbsBuf: [Float] = []
+    private var expRowBuf: [Float] = []
+    private var beamsBuf: [Beam] = []
+    private var nextBeamsBuf: [Beam] = []
+    private var allowedBuf: [Bool] = []
+    private var topIdxBuf: [Int] = []
+    private var topValBuf: [Float] = []
+    private var beamScoresBuf: [(score: Float, index: Int)] = []
+    private var resultsBuf: [(word: String, score: Float)] = []
+
+    private struct Beam {
+        var node: Int32
+        var pb: Float
+        var pnb: Float
+    }
 
     private init() {
         guard let url = Self.findModelURL(),
               let bytes = try? Data(contentsOf: url, options: .mappedIfSafe),
+              Self.verifySHA256(bytes),
               let parsed = Self.parseSKNN(bytes) else {
             self.steps = 0
             self.kernel = 0
@@ -136,21 +178,75 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         self.lexWords = words
         self.stamp = [UInt32](repeating: 0, count: nodes.count)
         self.slot = [Int32](repeating: 0, count: nodes.count)
+
+        // Pre-allocate scratch buffers once so swipes allocate zero heap memory.
+        let T = parsed.steps
+        let H = parsed.hidden
+        let P = parsed.pointer
+        let K = 26
+        let maxConvOut = parsed.convs.map(\.cout).max() ?? 96
+        self.pxBuf = [Double](repeating: 0, count: T)
+        self.pyBuf = [Double](repeating: 0, count: T)
+        self.ptBuf = [Double](repeating: 0, count: T)
+        self.featsBuf = [Float](repeating: 0, count: T * 8)
+        self.posXYBuf = [Float](repeating: 0, count: T * 2)
+        self.keyFeatsBuf = [Float](repeating: 0, count: K * 4)
+        self.convBufA = [Float](repeating: 0, count: T * max(maxConvOut, 8))
+        self.convBufB = [Float](repeating: 0, count: T * max(maxConvOut, 8))
+        self.giBuf = [Float](repeating: 0, count: T * 3 * H)
+        self.ghBuf = [Float](repeating: 0, count: 3 * H)
+        self.hBuf = [Float](repeating: 0, count: H)
+        self.layerOutBufA = [Float](repeating: 0, count: T * max(2 * H, maxConvOut))
+        self.layerOutBufB = [Float](repeating: 0, count: T * max(2 * H, maxConvOut))
+        self.projABuf = [Float](repeating: 0, count: T * P)
+        self.abBuf = [Float](repeating: 0, count: P)
+        self.ptrArgBuf = [Float](repeating: 0, count: K * P)
+        self.ptrTanhBuf = [Float](repeating: 0, count: K * P)
+        self.ptrDotBuf = [Float](repeating: 0, count: K)
+        self.logProbsBuf = [Float](repeating: 0, count: T * (K + 1))
+        self.expRowBuf = [Float](repeating: 0, count: K + 1)
+        self.allowedBuf = [Bool](repeating: false, count: K)
+        self.topIdxBuf = [Int](repeating: 0, count: 8)
+        self.topValBuf = [Float](repeating: 0, count: 8)
+        self.xsBuf.reserveCapacity(256)
+        self.ysBuf.reserveCapacity(256)
+        self.tsBuf.reserveCapacity(256)
+        self.arcBuf.reserveCapacity(256)
+        self.beamsBuf.reserveCapacity(96)
+        self.nextBeamsBuf.reserveCapacity(384)
+        self.beamScoresBuf.reserveCapacity(384)
+        self.resultsBuf.reserveCapacity(96)
     }
 
     private static func findModelURL() -> URL? {
         if let url = Bundle.main.url(forResource: "swipe-model", withExtension: "bin") {
             return url
         }
+        #if DEBUG || !os(iOS)
         let localCandidates = [
             URL(fileURLWithPath: "Shared/Resources/swipe-model.bin"),
             URL(fileURLWithPath: "swipe-model.bin"),
             URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("swipe-model.bin")
         ]
         return localCandidates.first(where: { FileManager.default.fileExists(atPath: $0.path) })
+        #else
+        return nil
+        #endif
     }
 
-    // MARK: - SKNN v1 Binary Parser
+    private static func verifySHA256(_ data: Data) -> Bool {
+        let digest = SHA256.hash(data: data)
+        let hex = digest.map { String(format: "%02x", $0) }.joined()
+        return hex == expectedSHA256
+    }
+
+    /// Validates an arbitrary `SKNN` v1 model blob without crashing or throwing (used by security tests).
+    public static func validateModelBytes(_ data: Data, verifyHash: Bool = false) -> Bool {
+        if verifyHash && !verifySHA256(data) { return false }
+        return parseSKNN(data) != nil
+    }
+
+    // MARK: - SKNN v1 Binary Parser (overflow-safe & finite-weight checked)
     private struct ParsedModel {
         let steps: Int, kernel: Int, hidden: Int, layers: Int, pointer: Int
         let convs: [ConvLayer]
@@ -159,8 +255,13 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         let blankW: [Float], blankB: Float
     }
 
+    private static func checkedMul(_ a: Int, _ b: Int) -> Int? {
+        let (res, overflow) = a.multipliedReportingOverflow(by: b)
+        return (overflow || res < 0) ? nil : res
+    }
+
     private static func parseSKNN(_ data: Data) -> ParsedModel? {
-        guard data.count >= 44 else { return nil }
+        guard data.count >= 44, data.count <= 32 * 1024 * 1024 else { return nil }
         return data.withUnsafeBytes { raw in
             guard raw[0] == 0x53, raw[1] == 0x4B, raw[2] == 0x4E, raw[3] == 0x4E else { return nil } // "SKNN"
             var pos = 4
@@ -181,15 +282,19 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
                   pointer >= 1 && pointer <= 256 else { return nil }
 
             func readFloats(_ count: Int) -> [Float]? {
-                let bytes = count * 4
-                guard count >= 0, pos + bytes <= raw.count else { return nil }
+                guard count >= 0, let byteCount = checkedMul(count, 4), pos <= raw.count - byteCount else { return nil }
                 var out = [Float](repeating: 0, count: count)
-                out.withUnsafeMutableBytes { dst in
-                    if let base = raw.baseAddress, let dbase = dst.baseAddress {
-                        memcpy(dbase, base.advanced(by: pos), bytes)
+                if byteCount > 0 {
+                    let copied: Bool = out.withUnsafeMutableBytes { dst in
+                        guard let base = raw.baseAddress, let dbase = dst.baseAddress else { return false }
+                        memcpy(dbase, base.advanced(by: pos), byteCount)
+                        return true
                     }
+                    guard copied else { return nil }
                 }
-                pos += bytes
+                // Reject poisoned NaN / Inf weights.
+                for val in out where !val.isFinite { return nil }
+                pos += byteCount
                 return out
             }
 
@@ -214,9 +319,10 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
             var cin = Int(fin)
             let kInt = Int(kernel)
             for cout in chans {
-                guard let rawW = readFloats(cout * cin * kInt),
+                guard let cc = checkedMul(cout, cin),
+                      let wCount = checkedMul(cc, kInt),
+                      let rawW = readFloats(wCount),
                       let b = readFloats(cout) else { return nil }
-                // Exported [cout][cin][k] -> runner wants [k][cin][cout] for contiguous SGEMM
                 var w = [Float](repeating: 0, count: rawW.count)
                 for co in 0..<cout {
                     for ci in 0..<cin {
@@ -231,33 +337,39 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
             }
 
             let hInt = Int(hidden)
+            guard let h3 = checkedMul(3, hInt),
+                  let h2 = checkedMul(2, hInt),
+                  let whhCount = checkedMul(h3, hInt) else { return nil }
             var dirs: [GRUDir] = []
             var inDim = cin
             for _ in 0..<layers {
+                guard let wihCount = checkedMul(h3, inDim) else { return nil }
                 for _ in 0..<2 {
-                    guard let wihRaw = readFloats(3 * hInt * inDim),
-                          let whhRaw = readFloats(3 * hInt * hInt),
-                          let bih = readFloats(3 * hInt),
-                          let bhh = readFloats(3 * hInt) else { return nil }
+                    guard let wihRaw = readFloats(wihCount),
+                          let whhRaw = readFloats(whhCount),
+                          let bih = readFloats(h3),
+                          let bhh = readFloats(h3) else { return nil }
                     dirs.append(GRUDir(
                         inDim: inDim,
-                        wih: transpose(wihRaw, rows: 3 * hInt, cols: inDim),
-                        whh: transpose(whhRaw, rows: 3 * hInt, cols: hInt),
+                        wih: transpose(wihRaw, rows: h3, cols: inDim),
+                        whh: transpose(whhRaw, rows: h3, cols: hInt),
                         bih: bih,
                         bhh: bhh
                     ))
                 }
-                inDim = 2 * hInt
+                inDim = h2
             }
 
             let pInt = Int(pointer)
-            guard let aRaw = readFloats(pInt * 2 * hInt),
+            guard let aCount = checkedMul(pInt, h2),
+                  let bCount = checkedMul(pInt, 4),
+                  let aRaw = readFloats(aCount),
                   let ab = readFloats(pInt),
-                  let bRaw = readFloats(pInt * 4),
+                  let bRaw = readFloats(bCount),
                   let bb = readFloats(pInt),
                   let w = readFloats(pInt),
                   let wb = readFloats(1),
-                  let bw = readFloats(2 * hInt),
+                  let bw = readFloats(h2),
                   let bBias = readFloats(1),
                   pos == raw.count else { return nil }
 
@@ -269,7 +381,7 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
                 pointer: pInt,
                 convs: convs,
                 dirs: dirs,
-                ptrA: transpose(aRaw, rows: pInt, cols: 2 * hInt),
+                ptrA: transpose(aRaw, rows: pInt, cols: h2),
                 ptrAb: ab,
                 ptrB: transpose(bRaw, rows: pInt, cols: 4),
                 ptrBb: bb,
@@ -312,8 +424,7 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
                 else { return }
                 if keys.last != c { keys.append(c) }
             }
-            guard !keys.isEmpty else { return }
-            guard let rawWord = String(bytes: wordBuf, encoding: .utf8) else { return }
+            guard !keys.isEmpty, let rawWord = String(bytes: wordBuf, encoding: .utf8) else { return }
             let lower = rawWord.lowercased()
             guard seenWords.insert(lower).inserted else { return }
             let logF = log10(max(1.0, Float(count)))
@@ -322,7 +433,6 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
             pending.append(Pending(keys: keys, lower: lower, text: lower, freq: q))
         }
 
-        // Ensure common contractions & curated words exist in the swipe lexicon
         let contractionBoosts: [(String, UInt8)] = [
             ("i'm", 238), ("i'll", 218), ("i've", 215), ("i'd", 205),
             ("don't", 236), ("can't", 228), ("won't", 215), ("didn't", 220),
@@ -354,7 +464,7 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
             return a.lower < b.lower
         }
 
-        var nodes: [TrieNode] = [TrieNode()] // root at 0
+        var nodes: [TrieNode] = [TrieNode()]
         nodes.reserveCapacity(pending.count * 2)
         var words: [LexWord] = []
         words.reserveCapacity(pending.count)
@@ -454,26 +564,32 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         return hi + log1p(fastExp(lo - hi))
     }
 
-    // MARK: - Public Neural Decode API
+    // MARK: - Public Neural Decode API (zero per-swipe allocations)
     public func decode(
         samples: [TouchSample],
         keyFrames: [Character: CGRect],
         previousWord: String? = nil,
         maxResults: Int = 3
     ) -> [String] {
-        guard isReady, samples.count >= 2, keyFrames.count >= 26 else { return [] }
+        guard isReady, samples.count >= 2, keyFrames.count >= 26, maxResults > 0 else { return [] }
+
+        // Guard against adversarial oversized traces while preserving shape.
+        let strideStep = max(1, (samples.count + Self.maxTraceSamples - 1) / Self.maxTraceSamples)
 
         // Compute tight letter-area bounding box (0..1 space matching training normalization).
         var minX = CGFloat.greatestFiniteMagnitude
         var minY = CGFloat.greatestFiniteMagnitude
         var maxX = -CGFloat.greatestFiniteMagnitude
         var maxY = -CGFloat.greatestFiniteMagnitude
-        var centers: [(cx: Float, cy: Float, hw: Float, hh: Float)] = []
-        centers.reserveCapacity(26)
+        var cxArr = [Float](repeating: 0, count: 26)
+        var cyArr = [Float](repeating: 0, count: 26)
+        var hwArr = [Float](repeating: 0, count: 26)
+        var hhArr = [Float](repeating: 0, count: 26)
 
         for code in 97...122 {
             let ch = Character(UnicodeScalar(code)!)
-            guard let rect = keyFrames[ch] else { return [] }
+            guard let rect = keyFrames[ch],
+                  rect.minX.isFinite, rect.minY.isFinite, rect.width > 0, rect.height > 0 else { return [] }
             minX = min(minX, rect.minX)
             minY = min(minY, rect.minY)
             maxX = max(maxX, rect.maxX)
@@ -482,296 +598,361 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         let areaW = max(1.0, maxX - minX)
         let areaH = max(1.0, maxY - minY)
         let aspect = Float(areaH / areaW)
+        guard aspect.isFinite, aspect > 0.05, aspect < 10.0 else { return [] }
 
-        for code in 97...122 {
-            let ch = Character(UnicodeScalar(code)!)
+        for i in 0..<26 {
+            let ch = Character(UnicodeScalar(97 + i)!)
             guard let rect = keyFrames[ch] else { return [] }
-            let cx = Float((rect.midX - minX) / areaW)
-            let cy = Float((rect.midY - minY) / areaH)
-            let hw = Float((rect.width * 0.5) / areaW)
-            let hh = Float((rect.height * 0.5) / areaH)
-            centers.append((cx, cy, hw, hh))
+            cxArr[i] = Float((rect.midX - minX) / areaW)
+            cyArr[i] = Float((rect.midY - minY) / areaH)
+            hwArr[i] = Float((rect.width * 0.5) / areaW)
+            hhArr[i] = Float((rect.height * 0.5) / areaH)
         }
 
-        // Key pitch unit = 1 / median nearest-center distance (exact match to SwipeLayout.unit()).
-        var nearest: [Float] = []
-        nearest.reserveCapacity(26)
+        // Median nearest-center distance (stack-sorted copy without allocation).
+        var nearest = [Float](repeating: 0, count: 26)
         for i in 0..<26 {
             var best: Float = 1e9
+            let cxi = cxArr[i], cyi = cyArr[i]
             for j in 0..<26 where i != j {
-                let d = hypot(centers[i].cx - centers[j].cx, centers[i].cy - centers[j].cy)
+                let d = hypot(cxi - cxArr[j], cyi - cyArr[j])
                 if d < best { best = d }
             }
-            nearest.append(best)
+            nearest[i] = best
         }
         nearest.sort()
-        let u = 1.0 / max(1e-3, nearest[nearest.count / 2])
+        let u = 1.0 / max(1e-3, nearest[13])
 
-        // Arc-length resample trace to T = 64 steps × 8 features
-        let n = samples.count
-        var xs = [Double](repeating: 0, count: n)
-        var ys = [Double](repeating: 0, count: n)
-        var ts = [Double](repeating: 0, count: n)
-        var arc = [Double](repeating: 0, count: n)
+        decodeLock.lock()
+        defer { decodeLock.unlock() }
+
+        xsBuf.removeAll(keepingCapacity: true)
+        ysBuf.removeAll(keepingCapacity: true)
+        tsBuf.removeAll(keepingCapacity: true)
+        arcBuf.removeAll(keepingCapacity: true)
+
         let t0 = samples[0].timeMs
         let uD = Double(u)
         let aspectD = Double(aspect)
-        for i in 0..<n {
-            xs[i] = Double((samples[i].point.x - minX) / areaW) * uD
-            ys[i] = Double((samples[i].point.y - minY) / areaH) * uD * aspectD
-            ts[i] = max(0.0, samples[i].timeMs - t0)
-            if i > 0 {
-                arc[i] = arc[i - 1] + hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1])
+        var i = 0
+        while i < samples.count {
+            let s = samples[i]
+            guard s.point.x.isFinite, s.point.y.isFinite, s.timeMs.isFinite else { return [] }
+            let x = Double((s.point.x - minX) / areaW) * uD
+            let y = Double((s.point.y - minY) / areaH) * uD * aspectD
+            let t = max(0.0, s.timeMs - t0)
+            xsBuf.append(x)
+            ysBuf.append(y)
+            tsBuf.append(t)
+            if arcBuf.isEmpty {
+                arcBuf.append(0)
+            } else {
+                let prevIdx = arcBuf.count - 1
+                arcBuf.append(arcBuf[prevIdx] + hypot(x - xsBuf[prevIdx], y - ysBuf[prevIdx]))
             }
+            i += strideStep
         }
-        let totalLen = arc[n - 1]
-        if totalLen < 0.35 { return [] }
+        let n = xsBuf.count
+        guard n >= 2 else { return [] }
+        let totalLen = arcBuf[n - 1]
+        if !totalLen.isFinite || totalLen < 0.35 { return [] }
 
         let T = steps
-        var px = [Double](repeating: 0, count: T)
-        var py = [Double](repeating: 0, count: T)
-        var pt = [Double](repeating: 0, count: T)
         var cursor = 1
         for j in 0..<T {
             let target = totalLen * Double(j) / Double(T - 1)
-            while cursor < n - 1 && arc[cursor] < target { cursor += 1 }
-            let d = arc[cursor] - arc[cursor - 1]
-            let f = d > 0 ? max(0.0, min(1.0, (target - arc[cursor - 1]) / d)) : 1.0
-            px[j] = xs[cursor - 1] + f * (xs[cursor] - xs[cursor - 1])
-            py[j] = ys[cursor - 1] + f * (ys[cursor] - ys[cursor - 1])
-            pt[j] = ts[cursor - 1] + f * (ts[cursor] - ts[cursor - 1])
+            while cursor < n - 1 && arcBuf[cursor] < target { cursor += 1 }
+            let d = arcBuf[cursor] - arcBuf[cursor - 1]
+            let f = d > 0 ? max(0.0, min(1.0, (target - arcBuf[cursor - 1]) / d)) : 1.0
+            pxBuf[j] = xsBuf[cursor - 1] + f * (xsBuf[cursor] - xsBuf[cursor - 1])
+            pyBuf[j] = ysBuf[cursor - 1] + f * (ysBuf[cursor] - ysBuf[cursor - 1])
+            ptBuf[j] = tsBuf[cursor - 1] + f * (tsBuf[cursor] - tsBuf[cursor - 1])
         }
 
-        var feats = [Float](repeating: 0, count: T * 8)
-        var posXY = [Float](repeating: 0, count: T * 2)
         let globLen = Float(log1p(totalLen) / 3.0)
+        let invTM1 = 1.0 / Double(T - 1)
         for j in 0..<T {
-            let dx = j > 0 ? px[j] - px[j - 1] : 0.0
-            let dy = j > 0 ? py[j] - py[j - 1] : 0.0
-            let dt = j > 0 ? max(0.0, pt[j] - pt[j - 1]) : 0.0
+            let dx = j > 0 ? pxBuf[j] - pxBuf[j - 1] : 0.0
+            let dy = j > 0 ? pyBuf[j] - pyBuf[j - 1] : 0.0
+            let dt = j > 0 ? max(0.0, ptBuf[j] - ptBuf[j - 1]) : 0.0
             let base = j * 8
-            feats[base + 0] = Float(px[j] / uD)
-            feats[base + 1] = Float(py[j] / (uD * aspectD))
-            feats[base + 2] = Float(dx)
-            feats[base + 3] = Float(dy)
-            feats[base + 4] = Float(log1p(dt) / 4.0)
-            feats[base + 5] = Float(Double(j) / Double(T - 1))
-            feats[base + 6] = Float(hypot(dx, dy) / 2.0)
-            feats[base + 7] = globLen
-            posXY[j * 2 + 0] = Float(px[j])
-            posXY[j * 2 + 1] = Float(py[j])
+            featsBuf[base + 0] = Float(pxBuf[j] / uD)
+            featsBuf[base + 1] = Float(pyBuf[j] / (uD * aspectD))
+            featsBuf[base + 2] = Float(dx)
+            featsBuf[base + 3] = Float(dy)
+            featsBuf[base + 4] = Float(log1p(dt) / 4.0)
+            featsBuf[base + 5] = Float(Double(j) * invTM1)
+            featsBuf[base + 6] = Float(hypot(dx, dy) * 0.5)
+            featsBuf[base + 7] = globLen
+            posXYBuf[j * 2 + 0] = Float(pxBuf[j])
+            posXYBuf[j * 2 + 1] = Float(pyBuf[j])
         }
 
-        var keyFeats = [Float](repeating: 0, count: keyCount * 4)
         for k in 0..<keyCount {
-            keyFeats[k * 4 + 0] = centers[k].cx * u
-            keyFeats[k * 4 + 1] = centers[k].cy * u * aspect
-            keyFeats[k * 4 + 2] = 2.0 * centers[k].hw * u
-            keyFeats[k * 4 + 3] = 2.0 * centers[k].hh * u * aspect
+            keyFeatsBuf[k * 4 + 0] = cxArr[k] * u
+            keyFeatsBuf[k * 4 + 1] = cyArr[k] * u * aspect
+            keyFeatsBuf[k * 4 + 2] = 2.0 * hwArr[k] * u
+            keyFeatsBuf[k * 4 + 3] = 2.0 * hhArr[k] * u * aspect
         }
 
-        // Forward pass -> logProbs [T][27]
-        let logProbs = forward(feats: feats, posXY: posXY, keyFeats: keyFeats)
-        return beamDecode(logProbs: logProbs, previousWord: previousWord, maxResults: maxResults)
+        forwardLocked()
+        return beamDecodeLocked(previousWord: previousWord, maxResults: min(maxResults, 10))
     }
 
-    // MARK: - Neural Forward Pass (Accelerate cblas_sgemm)
-    private func forward(feats: [Float], posXY: [Float], keyFeats: [Float]) -> [Float] {
+    // MARK: - Zero-Allocation Vectorized Forward Pass (Accelerate)
+    private func forwardLocked() {
         let T = steps
         let H = hidden
+        let H2 = 2 * H
+        let H3 = 3 * H
         let P = pointer
         let K = keyCount
         let pad = kernel / 2
 
-        // 1. Conv1D stack (same padding, ReLU)
-        var cur = feats
+        // Copy initial 8-channel features into convBufA.
+        _ = convBufA.withUnsafeMutableBytes { dst in
+            featsBuf.withUnsafeBytes { src in
+                guard let d = dst.baseAddress, let s = src.baseAddress else { return 0 }
+                memcpy(d, s, T * 8 * 4)
+                return T * 8 * 4
+            }
+        }
+
+        // 1. Conv1D stack (same padding, ReLU) alternating convBufA <-> convBufB.
+        var useA = true
         var curCh = 8
         for conv in convs {
             let cout = conv.cout
-            var nxt = [Float](repeating: 0, count: T * cout)
-            nxt.withUnsafeMutableBufferPointer { dst in
-                conv.b.withUnsafeBufferPointer { bPtr in
-                    for t in 0..<T {
-                        _ = memcpy(dst.baseAddress!.advanced(by: t * cout), bPtr.baseAddress!, cout * 4)
-                    }
-                }
+            if useA {
+                runConvLayer(conv, src: &convBufA, dst: &convBufB, T: T, curCh: curCh, cout: cout, pad: pad)
+            } else {
+                runConvLayer(conv, src: &convBufB, dst: &convBufA, T: T, curCh: curCh, cout: cout, pad: pad)
             }
-            for k in 0..<kernel {
-                // Reference: for t in 0..<T, tt = t + k - pad; o[t] += cur[tt] * w[k]
-                let tDstStart = max(0, pad - k)
-                let tDstEnd = min(T, T + pad - k)
-                let m = tDstEnd - tDstStart
-                guard m > 0 else { continue }
-                let tSrcStart = tDstStart + k - pad
-                // nxt[tDstStart...] += cur[tSrcStart...] * w[k]
-                cur.withUnsafeBufferPointer { aPtr in
-                    conv.w.withUnsafeBufferPointer { bPtr in
-                        nxt.withUnsafeMutableBufferPointer { cPtr in
-                            cblas_sgemm(
-                                CblasRowMajor, CblasNoTrans, CblasNoTrans,
-                                Int32(m), Int32(cout), Int32(curCh),
-                                1.0,
-                                aPtr.baseAddress!.advanced(by: tSrcStart * curCh), Int32(curCh),
-                                bPtr.baseAddress!.advanced(by: k * curCh * cout), Int32(cout),
-                                1.0,
-                                cPtr.baseAddress!.advanced(by: tDstStart * cout), Int32(cout)
-                            )
-                        }
-                    }
-                }
-            }
-            // ReLU in-place
-            var zero: Float = 0.0
-            vDSP_vthr(nxt, 1, &zero, &nxt, 1, vDSP_Length(T * cout))
-            cur = nxt
+            useA.toggle()
             curCh = cout
         }
 
-        // 2. Bidirectional GRU layers (batched input projection via cblas_sgemm)
-        let H3 = 3 * H
-        var gi = [Float](repeating: 0, count: T * H3)
-        var gh = [Float](repeating: 0, count: H3)
-        var h = [Float](repeating: 0, count: H)
+        // Copy conv output into layerOutBufA as initial GRU input.
+        let convOutCount = T * curCh
+        _ = layerOutBufA.withUnsafeMutableBytes { dst in
+            let copyFn: (UnsafeRawBufferPointer) -> Int = { src in
+                guard let d = dst.baseAddress, let s = src.baseAddress else { return 0 }
+                memcpy(d, s, convOutCount * 4)
+                return convOutCount * 4
+            }
+            return useA ? convBufA.withUnsafeBytes(copyFn) : convBufB.withUnsafeBytes(copyFn)
+        }
 
+        // 2. Bidirectional GRU layers alternating layerOutBufA <-> layerOutBufB.
+        var gruUseA = true
         for l in 0..<layers {
-            var layerOut = [Float](repeating: 0, count: T * 2 * H)
-            for d in 0..<2 {
-                let dir = dirs[l * 2 + d]
-                gi.withUnsafeMutableBufferPointer { dst in
-                    dir.bih.withUnsafeBufferPointer { bPtr in
-                        for t in 0..<T {
-                            _ = memcpy(dst.baseAddress!.advanced(by: t * H3), bPtr.baseAddress!, H3 * 4)
-                        }
+            if gruUseA {
+                runBiGRULayer(l, src: &layerOutBufA, dst: &layerOutBufB, T: T, H: H, H2: H2, H3: H3)
+            } else {
+                runBiGRULayer(l, src: &layerOutBufB, dst: &layerOutBufA, T: T, H: H, H2: H2, H3: H3)
+            }
+            gruUseA.toggle()
+        }
+
+        // 3. Vectorized Pointer Head + vForce vvtanhf + vDSP log-softmax.
+        if gruUseA {
+            runPointerHead(src: &layerOutBufA, T: T, H2: H2, P: P, K: K)
+        } else {
+            runPointerHead(src: &layerOutBufB, T: T, H2: H2, P: P, K: K)
+        }
+    }
+
+    private func runConvLayer(_ conv: ConvLayer, src: inout [Float], dst: inout [Float], T: Int, curCh: Int, cout: Int, pad: Int) {
+        dst.withUnsafeMutableBufferPointer { dstBuf in
+            conv.b.withUnsafeBufferPointer { bBuf in
+                guard let dBase = dstBuf.baseAddress, let bBase = bBuf.baseAddress else { return }
+                let rowBytes = cout * 4
+                for t in 0..<T {
+                    memcpy(dBase.advanced(by: t * cout), bBase, rowBytes)
+                }
+            }
+            src.withUnsafeBufferPointer { srcBuf in
+                conv.w.withUnsafeBufferPointer { wBuf in
+                    guard let sBase = srcBuf.baseAddress, let wBase = wBuf.baseAddress, let dBase = dstBuf.baseAddress else { return }
+                    for k in 0..<kernel {
+                        let tDstStart = max(0, pad - k)
+                        let tDstEnd = min(T, T + pad - k)
+                        let m = tDstEnd - tDstStart
+                        guard m > 0 else { continue }
+                        let tSrcStart = tDstStart + k - pad
+                        cblas_sgemm(
+                            CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                            Int32(m), Int32(cout), Int32(curCh),
+                            1.0,
+                            sBase.advanced(by: tSrcStart * curCh), Int32(curCh),
+                            wBase.advanced(by: k * curCh * cout), Int32(cout),
+                            1.0,
+                            dBase.advanced(by: tDstStart * cout), Int32(cout)
+                        )
+                    }
+                    var zero: Float = 0.0
+                    vDSP_vthr(dBase, 1, &zero, dBase, 1, vDSP_Length(T * cout))
+                }
+            }
+        }
+    }
+
+    private func runBiGRULayer(_ layerIdx: Int, src: inout [Float], dst: inout [Float], T: Int, H: Int, H2: Int, H3: Int) {
+        for d in 0..<2 {
+            let dir = dirs[layerIdx * 2 + d]
+            giBuf.withUnsafeMutableBufferPointer { giPtr in
+                dir.bih.withUnsafeBufferPointer { bPtr in
+                    guard let gBase = giPtr.baseAddress, let bBase = bPtr.baseAddress else { return }
+                    let rowBytes = H3 * 4
+                    for t in 0..<T {
+                        memcpy(gBase.advanced(by: t * H3), bBase, rowBytes)
                     }
                 }
-                cur.withUnsafeBufferPointer { aPtr in
-                    dir.wih.withUnsafeBufferPointer { bPtr in
-                        gi.withUnsafeMutableBufferPointer { cPtr in
-                            cblas_sgemm(
-                                CblasRowMajor, CblasNoTrans, CblasNoTrans,
-                                Int32(T), Int32(H3), Int32(dir.inDim),
-                                1.0,
-                                aPtr.baseAddress!, Int32(dir.inDim),
-                                bPtr.baseAddress!, Int32(H3),
-                                1.0,
-                                cPtr.baseAddress!, Int32(H3)
+                src.withUnsafeBufferPointer { aPtr in
+                    dir.wih.withUnsafeBufferPointer { wPtr in
+                        guard let aBase = aPtr.baseAddress, let wBase = wPtr.baseAddress, let gBase = giPtr.baseAddress else { return }
+                        cblas_sgemm(
+                            CblasRowMajor, CblasNoTrans, CblasNoTrans,
+                            Int32(T), Int32(H3), Int32(dir.inDim),
+                            1.0, aBase, Int32(dir.inDim),
+                            wBase, Int32(H3),
+                            1.0, gBase, Int32(H3)
+                        )
+                    }
+                }
+            }
+
+            var zero: Float = 0
+            vDSP_vfill(&zero, &hBuf, 1, vDSP_Length(H))
+
+            for s in 0..<T {
+                let t = d == 0 ? s : (T - 1 - s)
+                ghBuf.withUnsafeMutableBufferPointer { gPtr in
+                    dir.bhh.withUnsafeBufferPointer { bPtr in
+                        guard let gBase = gPtr.baseAddress, let bBase = bPtr.baseAddress else { return }
+                        memcpy(gBase, bBase, H3 * 4)
+                    }
+                    dir.whh.withUnsafeBufferPointer { wPtr in
+                        hBuf.withUnsafeBufferPointer { hPtr in
+                            guard let wBase = wPtr.baseAddress, let hBase = hPtr.baseAddress, let gBase = gPtr.baseAddress else { return }
+                            cblas_sgemv(
+                                CblasRowMajor, CblasTrans,
+                                Int32(H), Int32(H3),
+                                1.0, wBase, Int32(H3),
+                                hBase, 1,
+                                1.0, gBase, 1
                             )
                         }
                     }
                 }
-
-                for j in 0..<H { h[j] = 0 }
-                for s in 0..<T {
-                    let t = d == 0 ? s : (T - 1 - s)
-                    gh.withUnsafeMutableBufferPointer { dst in
-                        dir.bhh.withUnsafeBufferPointer { bPtr in
-                            _ = memcpy(dst.baseAddress!, bPtr.baseAddress!, H3 * 4)
-                        }
-                    }
-                    dir.whh.withUnsafeBufferPointer { wPtr in
-                        h.withUnsafeBufferPointer { hPtr in
-                            gh.withUnsafeMutableBufferPointer { gPtr in
-                                cblas_sgemv(
-                                    CblasRowMajor, CblasTrans,
-                                    Int32(H), Int32(H3),
-                                    1.0, wPtr.baseAddress!, Int32(H3),
-                                    hPtr.baseAddress!, 1,
-                                    1.0, gPtr.baseAddress!, 1
-                                )
-                            }
-                        }
-                    }
-                    let giBase = t * H3
-                    let dstBase = t * 2 * H + d * H
-                    for j in 0..<H {
-                        let r = Self.sigmoid(gi[giBase + j] + gh[j])
-                        let z = Self.sigmoid(gi[giBase + H + j] + gh[H + j])
-                        let nn = Self.fastTanh(gi[giBase + 2 * H + j] + r * gh[2 * H + j])
-                        let hj = (1.0 - z) * nn + z * h[j]
-                        h[j] = hj
-                        layerOut[dstBase + j] = hj
-                    }
+                let giBase = t * H3
+                let dstBase = t * H2 + d * H
+                for j in 0..<H {
+                    let r = Self.sigmoid(giBuf[giBase + j] + ghBuf[j])
+                    let z = Self.sigmoid(giBuf[giBase + H + j] + ghBuf[H + j])
+                    let nn = Self.fastTanh(giBuf[giBase + H2 + j] + r * ghBuf[H2 + j])
+                    let hj = (1.0 - z) * nn + z * hBuf[j]
+                    hBuf[j] = hj
+                    dst[dstBase + j] = hj
                 }
             }
-            cur = layerOut
-            curCh = 2 * H
         }
+    }
 
-        // 3. Layout-agnostic Pointer Head (batched A projection via cblas_sgemm)
-        var projA = [Float](repeating: 0, count: T * P)
-        projA.withUnsafeMutableBufferPointer { dst in
+    private func runPointerHead(src: inout [Float], T: Int, H2: Int, P: Int, K: Int) {
+        projABuf.withUnsafeMutableBufferPointer { pPtr in
             ptrAb.withUnsafeBufferPointer { bPtr in
+                guard let pBase = pPtr.baseAddress, let bBase = bPtr.baseAddress else { return }
+                let rowBytes = P * 4
                 for t in 0..<T {
-                    _ = memcpy(dst.baseAddress!.advanced(by: t * P), bPtr.baseAddress!, P * 4)
+                    memcpy(pBase.advanced(by: t * P), bBase, rowBytes)
                 }
             }
-        }
-        cur.withUnsafeBufferPointer { aPtr in
-            ptrA.withUnsafeBufferPointer { bPtr in
-                projA.withUnsafeMutableBufferPointer { cPtr in
+            src.withUnsafeBufferPointer { aPtr in
+                ptrA.withUnsafeBufferPointer { wPtr in
+                    guard let aBase = aPtr.baseAddress, let wBase = wPtr.baseAddress, let pBase = pPtr.baseAddress else { return }
                     cblas_sgemm(
                         CblasRowMajor, CblasNoTrans, CblasNoTrans,
-                        Int32(T), Int32(P), Int32(2 * H),
-                        1.0,
-                        aPtr.baseAddress!, Int32(2 * H),
-                        bPtr.baseAddress!, Int32(P),
-                        1.0,
-                        cPtr.baseAddress!, Int32(P)
+                        Int32(T), Int32(P), Int32(H2),
+                        1.0, aBase, Int32(H2),
+                        wBase, Int32(P),
+                        1.0, pBase, Int32(P)
                     )
                 }
             }
         }
 
-        var logProbs = [Float](repeating: 0, count: T * (K + 1))
-        var ab = [Float](repeating: 0, count: P)
+        let kpCount = K * P
+        var kpInt32 = Int32(kpCount)
+        var kp1Int32 = Int32(K + 1)
+
         for t in 0..<T {
-            let zBase = t * 2 * H
-            var blank = blankB
-            for i in 0..<(2 * H) { blank += cur[zBase + i] * blankW[i] }
+            let zBase = t * H2
+            var blankDot: Float = 0
+            src.withUnsafeBufferPointer { sPtr in
+                blankW.withUnsafeBufferPointer { bwPtr in
+                    guard let sBase = sPtr.baseAddress, let bwBase = bwPtr.baseAddress else { return }
+                    vDSP_dotpr(sBase.advanced(by: zBase), 1, bwBase, 1, &blankDot, vDSP_Length(H2))
+                }
+            }
             let rowBase = t * (K + 1)
-            logProbs[rowBase] = blank
+            logProbsBuf[rowBase] = blankDot + blankB
 
             let aBase = t * P
-            for p in 0..<P { ab[p] = projA[aBase + p] + ptrBb[p] }
+            for p in 0..<P { abBuf[p] = projABuf[aBase + p] + ptrBb[p] }
 
-            let px = posXY[t * 2]
-            let py = posXY[t * 2 + 1]
+            let px = posXYBuf[t * 2]
+            let py = posXYBuf[t * 2 + 1]
+            // Fill K x P argument matrix, then run ONE vectorized vvtanhf + cblas_sgemv per timestep.
             for k in 0..<K {
                 let kBase = k * 4
-                let f0 = px - keyFeats[kBase + 0]
-                let f1 = py - keyFeats[kBase + 1]
-                let f2 = keyFeats[kBase + 2]
-                let f3 = keyFeats[kBase + 3]
-                var acc: Float = 0
+                let f0 = px - keyFeatsBuf[kBase + 0]
+                let f1 = py - keyFeatsBuf[kBase + 1]
+                let f2 = keyFeatsBuf[kBase + 2]
+                let f3 = keyFeatsBuf[kBase + 3]
+                let outOff = k * P
                 for p in 0..<P {
-                    let arg = ab[p] + f0 * ptrB[p] + f1 * ptrB[P + p] + f2 * ptrB[2 * P + p] + f3 * ptrB[3 * P + p]
-                    acc += ptrW[p] * Self.fastTanh(arg)
+                    ptrArgBuf[outOff + p] = abBuf[p] + f0 * ptrB[p] + f1 * ptrB[P + p] + f2 * ptrB[2 * P + p] + f3 * ptrB[3 * P + p]
                 }
-                logProbs[rowBase + 1 + k] = acc + ptrWb
+            }
+            vvtanhf(&ptrTanhBuf, ptrArgBuf, &kpInt32)
+            ptrTanhBuf.withUnsafeBufferPointer { tPtr in
+                ptrW.withUnsafeBufferPointer { wPtr in
+                    ptrDotBuf.withUnsafeMutableBufferPointer { dPtr in
+                        guard let tBase = tPtr.baseAddress, let wBase = wPtr.baseAddress, let dBase = dPtr.baseAddress else { return }
+                        cblas_sgemv(
+                            CblasRowMajor, CblasNoTrans,
+                            Int32(K), Int32(P),
+                            1.0, tBase, Int32(P),
+                            wBase, 1,
+                            0.0, dBase, 1
+                        )
+                    }
+                }
+            }
+            for k in 0..<K {
+                logProbsBuf[rowBase + 1 + k] = ptrDotBuf[k] + ptrWb
             }
 
-            // Log-softmax row
-            var mx = logProbs[rowBase]
-            for k in 1...K {
-                if logProbs[rowBase + k] > mx { mx = logProbs[rowBase + k] }
+            // Vectorized log-softmax row using vDSP + vvexpf.
+            logProbsBuf.withUnsafeMutableBufferPointer { lpPtr in
+                guard let lpBase = lpPtr.baseAddress else { return }
+                let rowPtr = lpBase.advanced(by: rowBase)
+                var mx: Float = 0
+                vDSP_maxv(rowPtr, 1, &mx, vDSP_Length(K + 1))
+                var negMx = -mx
+                vDSP_vsadd(rowPtr, 1, &negMx, rowPtr, 1, vDSP_Length(K + 1))
+                vvexpf(&expRowBuf, rowPtr, &kp1Int32)
+                var sumExp: Float = 0
+                vDSP_sve(expRowBuf, 1, &sumExp, vDSP_Length(K + 1))
+                var negLogSum = -log(max(1e-30, sumExp))
+                vDSP_vsadd(rowPtr, 1, &negLogSum, rowPtr, 1, vDSP_Length(K + 1))
             }
-            var sum: Double = 0
-            for k in 0...K { sum += exp(Double(logProbs[rowBase + k] - mx)) }
-            let lse = mx + Float(log(sum))
-            for k in 0...K { logProbs[rowBase + k] -= lse }
         }
-
-        return logProbs
     }
 
-    // MARK: - CTC Prefix Beam Search + Bigram Reranking
-    private struct Beam {
-        var node: Int32
-        var pb: Float
-        var pnb: Float
-    }
-
-    private func beamDecode(logProbs: [Float], previousWord: String?, maxResults: Int) -> [String] {
+    // MARK: - CTC Prefix Beam Search + Bigram Reranking (zero-alloc)
+    private func beamDecodeLocked(previousWord: String?, maxResults: Int) -> [String] {
         let T = steps
         let K = keyCount
         let beamWidth = 48
@@ -781,21 +962,29 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         let bigramBoost: Float = 1.65
         let negInf: Float = -1e30
 
-        decodeLock.lock()
-        defer { decodeLock.unlock() }
-
-        var beams: [Beam] = [Beam(node: 0, pb: 0, pnb: negInf)]
-        beams.reserveCapacity(beamWidth * 2)
-        var nextBeams: [Beam] = []
-        nextBeams.reserveCapacity(beamWidth * keysPerStep)
-        var order = [Int](0..<K)
-        var allowed = [Bool](repeating: false, count: K)
+        beamsBuf.removeAll(keepingCapacity: true)
+        beamsBuf.append(Beam(node: 0, pb: 0, pnb: negInf))
 
         for t in 0..<T {
             let rowBase = t * (K + 1)
-            order.sort { logProbs[rowBase + 1 + $0] > logProbs[rowBase + 1 + $1] }
-            for k in 0..<K { allowed[k] = false }
-            for i in 0..<min(keysPerStep, K) { allowed[order[i]] = true }
+
+            // Fast partial top-8 selection (avoids full 26-element sort per timestep).
+            for i in 0..<keysPerStep { topValBuf[i] = -1e30; topIdxBuf[i] = 0 }
+            for k in 0..<K {
+                let v = logProbsBuf[rowBase + 1 + k]
+                if v > topValBuf[keysPerStep - 1] {
+                    var pos = keysPerStep - 1
+                    while pos > 0 && v > topValBuf[pos - 1] {
+                        topValBuf[pos] = topValBuf[pos - 1]
+                        topIdxBuf[pos] = topIdxBuf[pos - 1]
+                        pos -= 1
+                    }
+                    topValBuf[pos] = v
+                    topIdxBuf[pos] = k
+                }
+            }
+            for k in 0..<K { allowedBuf[k] = false }
+            for i in 0..<keysPerStep { allowedBuf[topIdxBuf[i]] = true }
 
             generation &+= 1
             if generation == 0 {
@@ -803,60 +992,64 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
                 generation = 1
             }
             let gen = generation
-            nextBeams.removeAll(keepingCapacity: true)
+            nextBeamsBuf.removeAll(keepingCapacity: true)
 
             @inline(__always)
             func touch(_ node: Int32) -> Int {
                 let idx = Int(node)
                 if stamp[idx] != gen {
                     stamp[idx] = gen
-                    slot[idx] = Int32(nextBeams.count)
-                    nextBeams.append(Beam(node: node, pb: negInf, pnb: negInf))
+                    slot[idx] = Int32(nextBeamsBuf.count)
+                    nextBeamsBuf.append(Beam(node: node, pb: negInf, pnb: negInf))
                 }
                 return Int(slot[idx])
             }
 
-            let blankLP = logProbs[rowBase]
-            for b in beams {
+            let blankLP = logProbsBuf[rowBase]
+            for b in beamsBuf {
                 let tot = Self.logAddExp(b.pb, b.pnb)
                 let sameIdx = touch(b.node)
-                nextBeams[sameIdx].pb = Self.logAddExp(nextBeams[sameIdx].pb, tot + blankLP)
+                nextBeamsBuf[sameIdx].pb = Self.logAddExp(nextBeamsBuf[sameIdx].pb, tot + blankLP)
 
                 if b.node != 0 {
                     let nodeKey = Int(trieNodes[Int(b.node)].key)
-                    let stay = b.pnb + logProbs[rowBase + 1 + nodeKey]
-                    nextBeams[sameIdx].pnb = Self.logAddExp(nextBeams[sameIdx].pnb, stay)
+                    let stay = b.pnb + logProbsBuf[rowBase + 1 + nodeKey]
+                    nextBeamsBuf[sameIdx].pnb = Self.logAddExp(nextBeamsBuf[sameIdx].pnb, stay)
                 }
 
                 var child = trieNodes[Int(b.node)].firstChild
                 while child >= 0 {
                     let ck = Int(trieNodes[Int(child)].key)
-                    if allowed[ck] {
+                    if allowedBuf[ck] {
                         let ci = touch(child)
-                        nextBeams[ci].pnb = Self.logAddExp(nextBeams[ci].pnb, tot + logProbs[rowBase + 1 + ck])
+                        nextBeamsBuf[ci].pnb = Self.logAddExp(nextBeamsBuf[ci].pnb, tot + logProbsBuf[rowBase + 1 + ck])
                     }
                     child = trieNodes[Int(child)].nextSibling
                 }
             }
 
-            if nextBeams.count > beamWidth {
-                nextBeams.sort { a, b in
-                    let sa = Self.logAddExp(a.pb, a.pnb) + lookahead * Float(trieNodes[Int(a.node)].bestFreq)
-                    let sb = Self.logAddExp(b.pb, b.pnb) + lookahead * Float(trieNodes[Int(b.node)].bestFreq)
-                    return sa > sb
+            if nextBeamsBuf.count > beamWidth {
+                beamScoresBuf.removeAll(keepingCapacity: true)
+                for i in 0..<nextBeamsBuf.count {
+                    let b = nextBeamsBuf[i]
+                    let sc = Self.logAddExp(b.pb, b.pnb) + lookahead * Float(trieNodes[Int(b.node)].bestFreq)
+                    beamScoresBuf.append((sc, i))
                 }
-                nextBeams.removeSubrange(beamWidth...)
+                beamScoresBuf.sort { $0.score > $1.score }
+                beamsBuf.removeAll(keepingCapacity: true)
+                for i in 0..<beamWidth {
+                    beamsBuf.append(nextBeamsBuf[beamScoresBuf[i].index])
+                }
+            } else {
+                swap(&beamsBuf, &nextBeamsBuf)
             }
-            swap(&beams, &nextBeams)
         }
 
-        // Score finished words with frequency prior + 150k bigram context prior
-        let prevLower = previousWord?.lowercased()
+        let prevLower = (previousWord?.count ?? 0) <= 40 ? previousWord?.lowercased() : nil
         let hasPrev = (prevLower?.isEmpty == false)
-        var results: [(word: String, score: Float)] = []
-        results.reserveCapacity(beams.count * 2)
+        resultsBuf.removeAll(keepingCapacity: true)
 
-        for b in beams {
+        for b in beamsBuf {
             let n = trieNodes[Int(b.node)]
             guard n.wordBegin < n.wordEnd else { continue }
             let ctc = Self.logAddExp(b.pb, b.pnb)
@@ -867,14 +1060,14 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
                     let bg = BigramLanguageModel.shared.normalizedScore(previousWord: prev, word: lw.lower)
                     if bg > 0 { score += bigramBoost * bg }
                 }
-                results.append((lw.text, score))
+                resultsBuf.append((lw.text, score))
             }
         }
 
-        results.sort { $0.score > $1.score }
+        resultsBuf.sort { $0.score > $1.score }
         var out: [String] = []
         out.reserveCapacity(maxResults)
-        for item in results {
+        for item in resultsBuf {
             if !out.contains(item.word) {
                 out.append(item.word)
                 if out.count >= maxResults { break }

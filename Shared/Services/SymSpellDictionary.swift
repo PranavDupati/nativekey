@@ -3,11 +3,20 @@ import Foundation
 /// Memory-mapped reader for the bundled `symspell_en_25k.txt` frequency list (MIT, Wolf Garbe).
 enum SymSpellDictionary {
     static func forEachEntry(_ body: (UnsafeBufferPointer<UInt8>, UInt64) -> Void) {
-        let url: URL? = Bundle.main.url(forResource: "symspell_en_25k", withExtension: "txt") ?? [
-            URL(fileURLWithPath: "Shared/Resources/symspell_en_25k.txt"),
-            URL(fileURLWithPath: "symspell_en_25k.txt"),
-            URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("symspell_en_25k.txt")
-        ].first(where: { FileManager.default.fileExists(atPath: $0.path) })
+        let url: URL?
+        if let bundled = Bundle.main.url(forResource: "symspell_en_25k", withExtension: "txt") {
+            url = bundled
+        } else {
+            #if DEBUG || !os(iOS)
+            url = [
+                URL(fileURLWithPath: "Shared/Resources/symspell_en_25k.txt"),
+                URL(fileURLWithPath: "symspell_en_25k.txt"),
+                URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent().appendingPathComponent("symspell_en_25k.txt")
+            ].first(where: { FileManager.default.fileExists(atPath: $0.path) })
+            #else
+            url = nil
+            #endif
+        }
         guard let url,
               let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return }
         data.withUnsafeBytes { rawBuf in

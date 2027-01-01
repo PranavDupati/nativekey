@@ -165,6 +165,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var cachedTraitsDocID: UUID?
     private var cachedHasSelection: Bool = false
     private var cachedAutocorrectAllowed: Bool = true
+    private var cachedIsSensitiveField: Bool = false
     private var cachedAutocapType: UITextAutocapitalizationType = .sentences
     private var spellCheckCache: [String: Bool] = [:]
     private var pendingRefreshScheduled: Bool = false
@@ -1125,8 +1126,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         cachedAutocapType = proxy.autocapitalizationType ?? .sentences
         let allowed: Bool
         if proxy.autocorrectionType == .no || proxy.isSecureTextEntry == true {
+            cachedIsSensitiveField = (proxy.isSecureTextEntry == true)
+            allowed = false
+        } else if let contentType = proxy.textContentType ?? nil, Self.sensitiveContentTypes.contains(contentType) {
+            cachedIsSensitiveField = true
             allowed = false
         } else {
+            cachedIsSensitiveField = false
             switch proxy.keyboardType {
             case .URL, .emailAddress, .webSearch, .numberPad, .decimalPad,
                  .phonePad, .namePhonePad, .asciiCapableNumberPad:
@@ -1137,6 +1143,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
         cachedAutocorrectAllowed = allowed
     }
+
+    private static let sensitiveContentTypes: Set<UITextContentType> = [
+        .password, .newPassword, .oneTimeCode,
+        .creditCardNumber, .creditCardExpiration, .creditCardSecurityCode,
+        .creditCardName, .creditCardGivenName, .creditCardFamilyName,
+        .username, .emailAddress, .URL, .telephoneNumber
+    ]
 
     private func isAutocorrectAllowedForField() -> Bool {
         refreshFieldTraitsIfNeeded()
@@ -1346,7 +1359,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     if let lastSaved = session.points.last {
                         let sdx = sPt.x - lastSaved.x
                         let sdy = sPt.y - lastSaved.y
-                        if sdx * sdx + sdy * sdy >= 2.25 {
+                        if sdx * sdx + sdy * sdy >= 2.25, session.points.count < 2048 {
                             session.points.append(sPt)
                             session.pointTimes.append(sTime)
                         }
@@ -1655,7 +1668,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if startsWord {
                 currentWordTaps.removeAll(keepingCapacity: true)
             }
-            if text.count == 1, let ch = text.lowercased().first, ch.isLetter {
+            if text.count == 1, let ch = text.lowercased().first, ch.isLetter, currentWordTaps.count < 48 {
                 currentWordTaps.append(.init(char: ch, point: session.startPoint))
             } else {
                 currentWordTaps.removeAll(keepingCapacity: true)
@@ -2892,6 +2905,27 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             return
         }
 
+        // Never silently capture pasteboard content while focused in a password/OTP/credit-card field.
+        if silent {
+            refreshFieldTraitsIfNeeded()
+            guard !cachedIsSensitiveField else { return }
+        }
+
+        guard UIPasteboard.general.hasStrings else {
+            if !silent {
+                clipboardStatusMessage = "Clipboard is empty or contains non-text content."
+                if drawerMode == .clipboard {
+                    clipboardDrawer.update(
+                        items: clipboardStore.items,
+                        isDark: isDarkTheme,
+                        hasFullAccess: hasFullAccess,
+                        statusMessage: clipboardStatusMessage
+                    )
+                }
+            }
+            return
+        }
+
         if let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let saved = clipboardStore.add(text, sourceNote: "Clipboard")
             clipboardStatusMessage = silent ? nil : (saved
@@ -2932,7 +2966,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let old = swipedWord ?? SuggestionEngine.extractCurrentWord(from: before)
         if let pending = pendingAutocorrect, old == pending.original,
            suggestion == "“\(pending.original)”" {
-            AutocorrectEngine.shared.rememberWord(old)
+            if isAutocorrectAllowedForField() {
+                AutocorrectEngine.shared.rememberWord(old)
+            }
             insertText(" ")
             autoSpaceContext = editContext
         } else {
@@ -2962,11 +2998,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 toggleDrawer(.clipboard)
                 return
             }
-            if let text = UIPasteboard.general.string, !text.isEmpty {
-                insertText(text)
-                refreshSuggestions()
-                refreshTopBar()
-            }
+            guard UIPasteboard.general.hasStrings,
+                  let text = UIPasteboard.general.string, !text.isEmpty,
+                  text.utf8.count <= 64 * 1024 else { return }
+            insertText(text)
+            refreshSuggestions()
+            refreshTopBar()
         case .copy:
             guard hasFullAccess else {
                 drawerMode = .none
