@@ -660,11 +660,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func applyHeightConstraint() {
         heightWidth = view.bounds.width
         let barVisible = shouldShowTopBar
+        // Third-party apps like X and Instagram wrap our view in a rounded glass capsule with zero
+        // extra top inset. Reserve breathing room when the top bar is hidden so `1`/`0` (or `Q`/`P`)
+        // clear the curved top corners cleanly in every host app.
+        let noBarTopPad: CGFloat = (!barVisible && drawerMode == .none)
+            ? (traitCollection.verticalSizeClass == .compact ? 8 : 14)
+            : 0
         topBarContainer.isHidden = !barVisible
         // Switched off (or inside Settings) but needed for its globe: show only that.
         topBarView.alpha = (drawerMode == .settings) ? 0 : (settings.showTopBar || drawerMode != .none ? 1 : 0)
         topBarHeightConstraint?.constant = barVisible ? 40 : 0
-        topBarTopConstraint?.constant = barVisible ? 4 : 2
+        topBarTopConstraint?.constant = barVisible ? 4 : (drawerMode == .none ? noBarTopPad : 2)
 
         // A landscape iPhone is short, so use the system keyboard's compact height there.
         // Wide iPads get taller keys, as on the system keyboard. Floating adds room for its handle.
@@ -675,7 +681,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         // switching pages never jumps or stretches keys vertically.
         let extraNumberRow: CGFloat = settings.showNumberRow ? round(baseExtraNum * CGFloat(settings.numberRowHeightScale) * CGFloat(settings.keyboardHeightScale)) : 0
         let wantsBarSpace = settings.showTopBar || drawerMode != .none || barVisible
-        let targetHeight: CGFloat = scaledKeysHeight + extraNumberRow + (wantsBarSpace ? 40 : 0)
+        let targetHeight: CGFloat = scaledKeysHeight + extraNumberRow + (wantsBarSpace ? 40 : noBarTopPad)
         if let existing = heightConstraint {
             existing.constant = targetHeight
         } else {
