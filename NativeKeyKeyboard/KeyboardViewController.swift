@@ -49,7 +49,7 @@ final class KeyboardKeysSurface: UIView {
 /// - Unified multi-touch engine (two-thumb rollover, Voronoi nearest-key hit-testing, zero-rebuild Shift)
 /// - Built-in offline Swipe Typing with glowing trail ribbon
 /// - Pull-down Key Flicks on BOTH iPhone & iPad for fast numbers/symbols
-/// - Crisp key preview callout popup for ALL keys
+/// - Crisp key preview callout for character keys
 final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegate, ClipboardDrawerDelegate, EmojiDrawerDelegate, SettingsDrawerDelegate {
     private enum DrawerMode {
         case none
@@ -111,7 +111,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     // MARK: - State
     private var settings: KeyboardSettings = SharedStore.shared.loadSettings()
-    private let clipboardStore = ClipboardStore()
+    private lazy var clipboardStore = ClipboardStore() // Decodes the whole history, so only when it is needed.
     private let suggestionEngine = SuggestionEngine()
     private let historyTracker = TextHistoryTracker()
 
@@ -206,9 +206,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var laidOutSize: CGSize = .zero
     private var heightWidth: CGFloat = 0
     private let spellChecker = UITextChecker()
-    private var lastRollover = (time: Date.distantPast, deleted: false)
+    private var lastRollover: (session: TouchSession?, deleted: String?) = (nil, nil)
 
-    // Key preview callout (shown for ALL keys!) & long-press alternates
+    // Key preview callout (character keys) & long-press alternates
     private let keyCalloutView = UIView()
     private let keyCalloutLabel = UILabel()
     private let keyCalloutSubLabel = UILabel()
@@ -223,7 +223,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var backspaceOwner: ObjectIdentifier?
 
     private let impactGenerator = UIImpactFeedbackGenerator(style: .light)
-    private let flickHapticGenerator = UIImpactFeedbackGenerator(style: .medium)
 
     // MARK: - Lifecycle
     override func viewDidLoad() {
@@ -232,8 +231,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         view.backgroundColor = .clear
         inputView?.backgroundColor = .clear
         inputView?.allowsSelfSizing = true
-        impactGenerator.prepare()
-        flickHapticGenerator.prepare()
 
         setupSheet()
         setupTopBar()
@@ -285,7 +282,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         refreshFieldTraitsIfNeeded()
         inputModeButton.isHidden = !needsInputModeSwitchKey
         clipboardStatusMessage = nil
-        impactGenerator.prepare()
+        if settings.enableHaptics { impactGenerator.prepare() }
         applyHeightConstraint()
         applyTheme()
         if needsRebuild {
@@ -427,6 +424,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         topBarView.addGestureRecognizer(topBarHold)
         topBarView.onToggleFloating = { [weak self] in
             guard let self, self.isRegularPad else { return }
+            self.finishHeldCharacters()
             self.toggleFloating()
         }
         // Some hosts do not supply a system globe below the extension.
@@ -794,8 +792,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     flickLabel: visibleFlickLabel(for: spec),
                     systemImage: spec.systemImage,
                     isDark: dark,
-                    isActiveModifier: isActiveShift,
-                    usesNativeGlass: settings.useNativeGlassEffect
+                    isActiveModifier: isActiveShift
                 )
                 rowView.addSubview(keyView)
                 keyViews.append(keyView)
@@ -814,8 +811,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 flickLabel: visibleFlickLabel(for: keyView.spec),
                 systemImage: keyView.spec.systemImage,
                 isDark: dark,
-                isActiveModifier: keyView.spec.kind == .shift && shiftState != .lowercase,
-                usesNativeGlass: settings.useNativeGlassEffect
+                isActiveModifier: keyView.spec.kind == .shift && shiftState != .lowercase
             )
             // Shift changes its icon in place, so its spec still holds the icon it was built with.
             if keyView.spec.kind == .shift {
@@ -847,8 +843,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             label: ret.image == nil ? ret.label : "",
             systemImage: ret.image,
             isDark: isDarkTheme,
-            isActiveModifier: false,
-            usesNativeGlass: settings.useNativeGlassEffect
+            isActiveModifier: false
         )
     }
 
@@ -1069,7 +1064,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func surfaceTouchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         // A second finger must not type while the delete slider covers the keys, unless it was only a slipped tap.
         if backspaceScrubState != nil,
-           !activeSessions.values.contains(where: { $0.mode == .backspaceScrub && isSlippedTap($0, at: $0.lastPoint) }) { return }
+           !activeSessions.values.contains(where: { !$0.committed && $0.mode == .backspaceScrub && isSlippedTap($0, at: $0.lastPoint) }) { return }
 
         // A Set has no order, so two thumbs landing in one event are sorted by their own time.
         for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
@@ -1079,9 +1074,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             where !existing.committed && existing.mode != .cursorScrub && existing.initialKey.spec.kind != .dismiss {
                 // A pinch takes this one back.
                 switch existing.initialKey.spec.kind {
-                case .character, .comma, .period, .space, .backspace:
-                    lastRollover = (Date(), existing.initialKey.spec.kind == .backspace)
-                default: break
+                case .character, .comma, .period, .space:
+                    lastRollover = (existing, nil)
+                case .backspace where isRegularPad && !existing.backspaceRepeatFired:
+                    lastRollover = (existing, textDocumentProxy.documentContextBeforeInput?.last.map(String.init))
+                default:
+                    lastRollover = (nil, nil)
                 }
                 if existing.initialKey.spec.kind == .shift, shiftState == .shifted,
                    case .character? = nearestKey(to: touch.location(in: keysSurface))?.spec.kind {
@@ -1266,7 +1264,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     if dy > 22 && !session.flickTriggered {
                         session.flickTriggered = true
                         if settings.enableHaptics {
-                            flickHapticGenerator.impactOccurred(intensity: 0.65)
+                            impactGenerator.impactOccurred(intensity: 0.65)
                         }
                     }
                     continue
@@ -1333,6 +1331,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
     }
 
+    /// Types the keys still held before something replaces the keys under them.
+    private func finishHeldCharacters() {
+        for session in activeSessions.values.sorted(by: { $0.startTime < $1.startTime })
+        where !session.committed && session.mode == .pending {
+            if case .character = session.initialKey.spec.kind { finish(session, at: session.lastPoint) }
+        }
+    }
+
     /// A quick tap on Delete that slid a little to the left is still a tap.
     private func isSlippedTap(_ session: TouchSession, at point: CGPoint) -> Bool {
         backspaceScrubState?.didSelect == false && session.startPoint.x - point.x < 24 &&
@@ -1359,6 +1365,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
         case .backspaceScrub:
+            updateBackspaceScrub(for: session, currentPoint: point)
             let slipped = isSlippedTap(session, at: point)
             finishBackspaceScrub(commit: true)
             if slipped { performBackspace() }
@@ -1418,14 +1425,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             if longPressOwner == id { cancelLongPress() }
             if backspaceOwner == id { stopBackspaceRepeat() }
             if let session = activeSessions.removeValue(forKey: id) {
-                if session.mode == .backspaceScrub {
-                    finishBackspaceScrub(commit: false)
-                }
-                if session.mode == .longPressPopup { dismissAlternatives() }
+                // A committed session no longer owns the slider or popup; a newer finger may.
+                if !session.committed && session.mode == .backspaceScrub { finishBackspaceScrub(commit: false) }
+                if !session.committed && session.mode == .longPressPopup { dismissAlternatives() }
                 // Host/system edge gestures (e.g. Spotlight, home bar) occasionally cancel genuine
                 // taps on the top/bottom rows — commit short pending taps instead of dropping them!
                 let travel = hypot(session.lastPoint.x - session.startPoint.x, session.lastPoint.y - session.startPoint.y)
-                if !session.committed && session.mode == .pending && travel < 28 {
+                if !session.committed && session.mode == .pending && travel < 28 &&
+                    CACurrentMediaTime() - session.startTime < 0.25 {
                     switch session.currentKey.spec.kind {
                     case .character, .comma, .period, .space:
                         commitTap(for: session)
@@ -1459,7 +1466,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         switch key.spec.kind {
         case .character(let text):
             typedOnPage = currentPage != .letters
-            let startsWord = shadowBefore.last?.isLetter != true
+            let before = shadowDocumentID == nil ? textDocumentProxy.documentContextBeforeInput ?? "" : shadowBefore
+            let startsWord = before.last?.isLetter != true
             insertKeyText(text)
             if startsWord { typedFromWordStart = true }
             typedWordDocument = cachedTraitsDocID ?? safeDocumentID(of: textDocumentProxy)
@@ -1588,6 +1596,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     // MARK: - Swipe Typing Trail & Decoding
     private func renderSwipeTrail(points: [CGPoint]) {
+        let points = Array(points.suffix(48)) // A bounded tail keeps long swipes as cheap to draw as short ones.
         guard points.count >= 2 else { return }
         let path = UIBezierPath()
         path.move(to: points[0])
@@ -1647,7 +1656,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         suggestionContext = historyContext
         currentSuggestions = candidates
 
-        if shiftState == .shifted {
+        if shiftState == .shifted && !isShiftHeld {
             setShiftStateInPlace(.lowercase)
         }
         if shouldShowTopBar {
@@ -1738,10 +1747,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             clearPendingEdits()
             lastLocalMutationTime = CACurrentMediaTime()
             textDocumentProxy.insertText(text)
-            let nextBefore = shadowBefore + text
-            syncShadowBefore(nextBefore, document: docID)
             historyTracker.recordInsert(text)
-            historyContext = EditContext(document: docID, before: shadowBefore, after: shadowAfter)
+            expect(shadowBefore + text, in: docID)
             return
         }
 
@@ -1762,36 +1769,31 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             resetEditingState()
             return
         }
-        // Fast path for single-character typing: avoid a second synchronous 5-XPC
-        // `readEditSnapshot()` round-trip right after `insertText`.
-        let nextBefore = (pre.before ?? "") + text
-        if pre.before != nil, text.count == 1, text != "\n" {
-            syncShadowBefore(nextBefore, document: original.document)
-            historyTracker.recordInsert(text)
-            historyContext = EditContext(
-                document: original.document,
-                before: shadowBefore,
-                after: shadowAfter
-            )
-            return
+        let expected = (pre.before ?? "") + text
+        // Only an edit longer than a letter, or Return, is worth reading back: a chat app may clear itself
+        // and a field may refuse a paste, and then there is nothing to undo.
+        if text.count > 1 || text == "\n" {
+            let post = readEditSnapshot(updateShadow: false)
+            guard post.before == pre.before || post.before?.hasSuffix(String(text.suffix(80))) == true else {
+                syncShadowBefore(post.before, document: original.document)
+                return resetEditingState()
+            }
         }
-        let post = readEditSnapshot(updateShadow: false)
-        guard let context = post.context, original.document == context.document else {
-            resetEditingState()
-            return
-        }
-        // Prefer local shadow if the host app (e.g. Spotlight) hasn't reflected the insert yet.
-        let bestBefore = (post.before == pre.before) ? nextBefore : (post.before ?? nextBefore)
-        syncShadowBefore(bestBefore, document: original.document)
         historyTracker.recordInsert(text)
-        historyContext = EditContext(document: context.document, before: shadowBefore, after: shadowAfter)
+        expect(expected, in: original.document)
+    }
+
+    /// Takes the result of our own edit as read. Hosts lag, and the next refresh corrects the copy anyway.
+    private func expect(_ before: String, in document: UUID) {
+        syncShadowBefore(before, document: document)
+        historyContext = EditContext(document: document, before: shadowBefore, after: shadowAfter)
     }
 
     // A suggestion or history operation may outlive the text it was created for.
     @discardableResult
     private func replaceSuffix(_ old: String, with new: String, recording: Bool = true) -> Bool {
-        guard let context = editContext,
-              old.isEmpty || textDocumentProxy.documentContextBeforeInput?.hasSuffix(old) == true else {
+        let pre = readEditSnapshot()
+        guard let context = pre.context, old.isEmpty || pre.before?.hasSuffix(old) == true else {
             resetEditingState()
             return false
         }
@@ -1800,12 +1802,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         lastLocalMutationTime = CACurrentMediaTime()
         for _ in old { textDocumentProxy.deleteBackward() }
         if !new.isEmpty { textDocumentProxy.insertText(new) }
-        guard let updated = editContext, updated.document == context.document else {
-            resetEditingState()
-            return true
-        }
         if recording { historyTracker.recordReplacement(of: old, with: new) }
-        historyContext = updated
+        expect(String((pre.before ?? "").dropLast(old.count)) + new, in: context.document)
         return true
     }
 
@@ -1864,9 +1862,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func performBackspace() {
-        validateHistory()
+        let pre = readEditSnapshot()
+        if let historyContext, historyContext != pre.context { resetEditingState() }
         if let auto = lastAutocorrect, historyContext != nil, historyTracker.canUndo,
-           textDocumentProxy.documentContextBeforeInput?.hasSuffix(auto.corrected + auto.trailing) == true {
+           pre.before?.hasSuffix(auto.corrected + auto.trailing) == true {
             // One Backspace may only be after the space, so just the quoted suggestion teaches a word for good.
             if auto.original.count > 1 { AutocorrectEngine.shared.ignoreForSession(auto.original) }
             replayHistory(undo: true)
@@ -1874,19 +1873,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
         clearPendingEdits()
         lastLocalMutationTime = CACurrentMediaTime()
-        let last = textDocumentProxy.documentContextBeforeInput?.last
-        let context = editContext
         textDocumentProxy.deleteBackward()
-        if let last, let context, let updated = editContext,
-           updated.document == context.document, updated.before != context.before { // `==` ignores a shorter "11" after "111".
+        if let context = pre.context, let before = pre.before, let last = before.last {
             historyTracker.recordDelete(String(last))
-            historyContext = updated
+            expect(String(before.dropLast()), in: context.document)
         } else {
             resetEditingState()
         }
-        updateAutoCapitalization()
-        refreshSuggestions()
-        refreshTopBar()
+        scheduleDeferredRefresh()
     }
 
     private func startBackspaceRepeat(for id: ObjectIdentifier) {
@@ -1922,6 +1916,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         validateHistory()
         let snap = readEditSnapshot(updateShadow: false)
         let docID = safeDocumentID(of: textDocumentProxy)
+        guard docID == session.document else { return false } // Focus moved while the key was held.
         let before = (snap.before?.isEmpty == false)
             ? (snap.before ?? "")
             : ((docID != nil && shadowDocumentID == docID) ? shadowBefore : "")
@@ -1951,12 +1946,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             impactGenerator.impactOccurred(intensity: 0.45)
         }
 
-        deletePreviewView.backgroundColor = isDarkTheme
-            ? UIColor(white: 0.14, alpha: 0.94)
-            : UIColor.white.withAlphaComponent(0.95)
-        deletePreviewView.layer.borderColor = isDarkTheme
-            ? UIColor.white.withAlphaComponent(0.22).cgColor
-            : UIColor.black.withAlphaComponent(0.10).cgColor
         deletePreviewView.isHidden = false
         sheetContainer.bringSubviewToFront(deletePreviewView)
 
@@ -2088,10 +2077,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             // When the top bar is hidden, skip suggestion UI work entirely so Spotlight/Messages stay silky fast.
             guard self.shouldShowTopBar else {
                 self.cachedHasSelection = (self.textDocumentProxy.selectedText?.isEmpty == false)
-                if !self.isShiftManual && self.currentPage == .letters && self.shiftState != .capsLocked {
-                    let shadowIsCurrent = self.cachedTraitsDocID != nil && self.shadowDocumentID == self.cachedTraitsDocID
-                    self.updateAutoCapitalization(usingBefore: shadowIsCurrent ? self.shadowBefore : nil)
+                let before = self.textDocumentProxy.documentContextBeforeInput
+                if !self.cachedHasSelection, let docID = self.cachedTraitsDocID, before != nil || !self.textDocumentProxy.hasText {
+                    self.syncShadowBefore(before, document: docID)
                 }
+                self.updateAutoCapitalization(usingBefore: before)
                 return
             }
             self.refreshSuggestions()
@@ -2121,7 +2111,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let docID = snap.context?.document ?? safeDocumentID(of: textDocumentProxy)
         if let docID {
             refreshFieldTraitsIfNeeded(docID: docID)
-            if shadowDocumentID != docID || snap.before?.isEmpty == false || !textDocumentProxy.hasText {
+            if shadowDocumentID != docID || snap.before != nil || !textDocumentProxy.hasText {
                 syncShadowBefore(snap.before, document: docID)
             }
         }
@@ -2149,7 +2139,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if autoIntensity != .off, autocorrectEngine != nil,
            typedWordDocument == docID,
            isAutocorrectAllowedForField(),
-           !insideWord,
+           !insideWord, !cachedHasSelection,
            let effectiveBefore, let currentWord = AutocorrectEngine.candidate(in: effectiveBefore) {
             if let fix = autocorrection(for: currentWord, in: effectiveBefore, intensity: autoIntensity) {
                 pendingAutocorrect = (original: currentWord, corrected: fix)
@@ -2222,7 +2212,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         )
     }
 
-    // MARK: - Key Preview Callout (ALL keys!) & Long-Press Alternatives
+    // MARK: - Key Preview Callout & Long-Press Alternatives
     private func showCallout(for keyView: KeyboardGlassKeyView, showFlickHint: String?) {
         guard settings.enableKeyPopups else { return }
         calloutKey = keyView
@@ -2231,12 +2221,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .character(let ch): text = ch
         case .comma: text = ","
         case .period: text = "."
-        case .modeSwitch(_, let label): text = label
-        case .shift: text = "⇧"
-        case .backspace: text = "⌫"
-        case .space: text = "␣"
-        case .returnKey: text = "↵"
-        case .dismiss: text = "⌄"
+        default: return
         }
 
         let rect = keyView.convert(keyView.bounds, to: view)
@@ -2358,7 +2343,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         separateFromSwipedWord(text)
         insertKeyText(text)
         typedOnPage = currentPage != .letters
-        if shiftState == .shifted { setShiftStateInPlace(.lowercase) }
+        if shiftState == .shifted && !isShiftHeld { setShiftStateInPlace(.lowercase) }
         refreshSuggestions()
         refreshTopBar()
     }
@@ -2388,10 +2373,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         guard gesture.state == .changed,
               isFloatingPadMode ? gesture.scale > 1.25 : gesture.scale < 0.75 else { return }
         gesture.state = .cancelled
+        // The second finger committed the key under the first one, if that finger is still down.
+        let rolledOver = lastRollover.session.map { activeSessions[$0.id] === $0 } == true
         cancelActiveTouches()
-        // The second finger committed the key under the first one.
-        if Date().timeIntervalSince(lastRollover.time) < 1 {
-            if lastRollover.deleted { replayHistory(undo: true) } else { performBackspace() }
+        if rolledOver {
+            if let deleted = lastRollover.deleted { insertText(deleted) } else { performBackspace() }
         }
         toggleFloating()
     }
@@ -2527,6 +2513,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     func topBarDidTapAction(_ action: TopBarAction) {
+        finishHeldCharacters()
         dismissAlternatives()
         if settings.enableHaptics {
             impactGenerator.impactOccurred(intensity: 0.45)

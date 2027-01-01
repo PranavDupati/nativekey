@@ -136,8 +136,7 @@ final class KeyboardGlassKeyView: UIView {
         flickLabel: String? = nil,
         systemImage: String?,
         isDark: Bool,
-        isActiveModifier: Bool,
-        usesNativeGlass: Bool
+        isActiveModifier: Bool
     ) {
         self.isDarkTheme = isDark
         self.isActiveModifier = isActiveModifier
@@ -161,9 +160,7 @@ final class KeyboardGlassKeyView: UIView {
         }
 
         switch spec.kind {
-        case .character:
-            titleLabel.font = .systemFont(ofSize: hasFlickLabel ? 21 : 23, weight: .regular)
-        case .comma, .period:
+        case .character, .comma, .period:
             titleLabel.font = .systemFont(ofSize: hasFlickLabel ? 21 : 23, weight: .regular)
         case .modeSwitch, .returnKey:
             titleLabel.font = .systemFont(ofSize: 15.5, weight: .regular)
