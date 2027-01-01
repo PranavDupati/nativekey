@@ -210,14 +210,11 @@ final class DrawerSectionHeader: UIView {
 }
 
 /// Hosts a scrollable drawer view underneath floating chrome with iOS 26/27 progressive
-/// scroll-edge blur (`UIScrollEdgeEffect.Style.soft`) and a smooth feathered fade mask
-/// so scrolled rows dissolve seamlessly instead of slicing at a hard horizontal edge.
+/// scroll-edge blur (`UIScrollEdgeEffect.Style.soft`) and a smooth feathered alpha mask
+/// so scrolled rows dissolve directly into the host Liquid Glass sheet with zero seams.
 final class DrawerScrollEdgeContainer: UIView {
     private let scrollHost = UIView()
     private let fadeMask = CAGradientLayer()
-    private let topBlurContainer = UIView()
-    private let topBlurView = UIVisualEffectView(effect: nil)
-    private let topBlurMask = CAGradientLayer()
     private let topFadeHeight: CGFloat
     private let topClearHeight: CGFloat
     private let bottomFadeHeight: CGFloat
@@ -236,22 +233,6 @@ final class DrawerScrollEdgeContainer: UIView {
         fadeMask.endPoint = CGPoint(x: 0.5, y: 1.0)
         scrollHost.layer.mask = fadeMask
         addSubview(scrollHost)
-
-        topBlurContainer.isUserInteractionEnabled = false
-        topBlurContainer.backgroundColor = .clear
-        topBlurView.isUserInteractionEnabled = false
-        topBlurContainer.addSubview(topBlurView)
-        topBlurMask.startPoint = CGPoint(x: 0.5, y: 0.0)
-        topBlurMask.endPoint = CGPoint(x: 0.5, y: 1.0)
-        topBlurMask.colors = [
-            UIColor.white.cgColor,
-            UIColor.white.withAlphaComponent(0.90).cgColor,
-            UIColor.white.withAlphaComponent(0.40).cgColor,
-            UIColor.clear.cgColor
-        ]
-        topBlurMask.locations = [0.0, 0.48, 0.78, 1.0]
-        topBlurContainer.layer.mask = topBlurMask
-        addSubview(topBlurContainer)
 
         NSLayoutConstraint.activate([
             scrollHost.topAnchor.constraint(equalTo: topAnchor),
@@ -279,14 +260,8 @@ final class DrawerScrollEdgeContainer: UIView {
     }
 
     func applyTheme(isDark: Bool) {
-        if UIAccessibility.isReduceTransparencyEnabled {
-            topBlurView.effect = nil
-            topBlurContainer.isHidden = true
-        } else {
-            topBlurContainer.isHidden = false
-            topBlurView.effect = UIBlurEffect(style: isDark ? .systemThinMaterialDark : .systemThinMaterialLight)
-            topBlurView.alpha = isDark ? 0.58 : 0.68
-        }
+        // The fade mask + native UIScrollEdgeEffect blend straight into iOS 26/27 Liquid Glass
+        // with no overlaid material rectangle or sharp horizontal seam above the header.
     }
 
     func installScrollView(_ scrollView: UIScrollView) {
@@ -304,11 +279,6 @@ final class DrawerScrollEdgeContainer: UIView {
         super.layoutSubviews()
         let h = bounds.height
         guard h > 1 else { return }
-
-        let blurH = min(h, topClearHeight + topFadeHeight + 4)
-        topBlurContainer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: blurH)
-        topBlurView.frame = topBlurContainer.bounds
-        topBlurMask.frame = topBlurContainer.bounds
 
         fadeMask.frame = bounds
         let pClear = max(0, min(0.4, (topClearHeight - 10) / h))
