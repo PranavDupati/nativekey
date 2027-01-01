@@ -230,9 +230,15 @@ final class KeyboardGlassKeyView: UIView {
             isActiveModifier = (shiftState != .lowercase)
             let symbolName: String
             switch shiftState {
-            case .lowercase: symbolName = "shift"
-            case .shifted: symbolName = "shift.fill"
-            case .capsLocked: symbolName = "capslock.fill"
+            case .lowercase:
+                symbolName = "shift"
+                accessibilityValue = nil
+            case .shifted:
+                symbolName = "shift.fill"
+                accessibilityValue = "Selected"
+            case .capsLocked:
+                symbolName = "capslock.fill"
+                accessibilityValue = "Caps Lock On"
             }
             let weight: UIImage.SymbolWeight = isActiveModifier ? .semibold : .regular
             iconView.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 21.0, weight: weight))
@@ -259,7 +265,7 @@ final class KeyboardGlassKeyView: UIView {
         flickResetGeneration += 1
         let gen = flickResetGeneration
 
-        if committed {
+        if committed && !UIAccessibility.isReduceMotionEnabled {
             flickProgress = 1.0
             applyFlickGeometry()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) { [weak self] in
@@ -279,6 +285,14 @@ final class KeyboardGlassKeyView: UIView {
         guard pressed != isPressedState else { return }
         isPressedState = pressed
         backgroundContainer.backgroundColor = pressed ? pressedBgColor : normalBgColor
+        if UIAccessibility.isReduceMotionEnabled {
+            if isReleaseAnimating {
+                backgroundContainer.layer.removeAnimation(forKey: Self.releaseAnimKey)
+                isReleaseAnimating = false
+            }
+            backgroundContainer.transform = .identity
+            return
+        }
         if pressed {
             if isReleaseAnimating {
                 backgroundContainer.layer.removeAnimation(forKey: Self.releaseAnimKey)
@@ -299,6 +313,7 @@ final class KeyboardGlassKeyView: UIView {
         let pressedBg: UIColor
 
         let useAccent = isAccentOverride ?? spec.isAccent
+        let solidFill = UIAccessibility.isReduceTransparencyEnabled
 
         if isDarkTheme {
             if useAccent {
@@ -308,24 +323,24 @@ final class KeyboardGlassKeyView: UIView {
                 fgColor = .white
                 backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
             } else if spec.kind == .shift && isActiveModifier {
-                normalBg = UIColor.white.withAlphaComponent(0.36)
-                pressedBg = UIColor.white.withAlphaComponent(0.50)
+                normalBg = UIColor.white.withAlphaComponent(solidFill ? 0.50 : 0.36)
+                pressedBg = UIColor.white.withAlphaComponent(solidFill ? 0.62 : 0.50)
                 fgColor = .white
                 backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
             } else if spec.isSecondary {
                 // Native iOS 26/27 gives Shift, Backspace, and 123 the same frosted luminance as letter keys.
-                normalBg = UIColor.white.withAlphaComponent(0.24)
-                pressedBg = UIColor.white.withAlphaComponent(0.40)
+                normalBg = UIColor.white.withAlphaComponent(solidFill ? 0.34 : 0.24)
+                pressedBg = UIColor.white.withAlphaComponent(solidFill ? 0.50 : 0.40)
                 fgColor = .white
                 backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
             } else if spec.kind == .space {
-                normalBg = UIColor.white.withAlphaComponent(0.24)
-                pressedBg = UIColor.white.withAlphaComponent(0.38)
+                normalBg = UIColor.white.withAlphaComponent(solidFill ? 0.34 : 0.24)
+                pressedBg = UIColor.white.withAlphaComponent(solidFill ? 0.48 : 0.38)
                 fgColor = .white
                 backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
             } else {
-                normalBg = UIColor.white.withAlphaComponent(0.24)
-                pressedBg = UIColor.white.withAlphaComponent(0.42)
+                normalBg = UIColor.white.withAlphaComponent(solidFill ? 0.36 : 0.24)
+                pressedBg = UIColor.white.withAlphaComponent(solidFill ? 0.52 : 0.42)
                 fgColor = .white
                 backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
             }
@@ -345,13 +360,13 @@ final class KeyboardGlassKeyView: UIView {
                 fgColor = .label
                 backgroundContainer.layer.borderColor = UIColor.black.withAlphaComponent(0.04).cgColor
             } else if spec.isSecondary {
-                normalBg = UIColor(white: 0.72, alpha: 0.42)
-                pressedBg = UIColor.white.withAlphaComponent(0.95)
+                normalBg = solidFill ? UIColor(white: 0.78, alpha: 1.0) : UIColor(white: 0.72, alpha: 0.42)
+                pressedBg = UIColor.white.withAlphaComponent(solidFill ? 1.0 : 0.95)
                 fgColor = UIColor(white: 0.08, alpha: 0.92)
                 backgroundContainer.layer.borderColor = UIColor.black.withAlphaComponent(0.04).cgColor
             } else {
-                normalBg = UIColor.white.withAlphaComponent(0.92)
-                pressedBg = UIColor(white: 0.88, alpha: 0.95)
+                normalBg = UIColor.white.withAlphaComponent(solidFill ? 1.0 : 0.92)
+                pressedBg = UIColor(white: 0.88, alpha: solidFill ? 1.0 : 0.95)
                 fgColor = UIColor(white: 0.06, alpha: 0.96)
                 backgroundContainer.layer.borderColor = UIColor.black.withAlphaComponent(0.04).cgColor
             }
@@ -377,7 +392,12 @@ final class KeyboardGlassKeyView: UIView {
         case .character(let text): return text
         case .shift: return "Shift"
         case .backspace: return "Delete"
-        case .modeSwitch(_, let label): return label
+        case .modeSwitch(let target, _):
+            switch target {
+            case .letters: return "Letters"
+            case .numbers: return "Numbers"
+            case .symbols: return "Symbols"
+            }
         case .comma: return "Comma"
         case .period: return "Period"
         case .space: return "Space"

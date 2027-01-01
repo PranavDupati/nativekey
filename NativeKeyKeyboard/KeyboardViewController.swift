@@ -320,6 +320,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let needsRebuild = keyViews.isEmpty || currentPage != startPage ||
             newSettings.showCommaAndPeriod != settings.showCommaAndPeriod ||
             newSettings.showNumberRow != settings.showNumberRow ||
+            newSettings.showTopBar != settings.showTopBar ||
+            newSettings.leftSpaceSideKey != settings.leftSpaceSideKey ||
+            newSettings.rightSpaceSideKey != settings.rightSpaceSideKey ||
             newSettings.iPadFloatingMode != settings.iPadFloatingMode
         if newSettings.oneHandedMode != settings.oneHandedMode {
             laidOutSize = .zero
@@ -364,6 +367,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        dismissModeMenu()
+        dismissAlternatives()
+        hideCallout()
+        swipeTrailLayer.removeAnimation(forKey: "fadeTrail")
+        swipeTrailLayer.path = nil
+        swipeTrailLayer.opacity = 0
         resetEditingState()
         autocorrectEngine?.clearSessionIgnores()
         cancelActiveTouches()
@@ -882,6 +891,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         builtRows = currentRowsData()
         laidOutSize = .zero
         shownReturnLabel = nil
+        shownReturnAccent = nil
         let dark = isDarkTheme
         for row in builtRows {
             let rowView = UIView()
@@ -927,6 +937,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
         }
         shownReturnLabel = nil
+        shownReturnAccent = nil
         updateReturnKeyAppearance()
     }
 
@@ -941,18 +952,28 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
     }
 
+    private var shownReturnAccent: Bool?
+
     private func updateReturnKeyAppearance() {
         let ret = returnKeyConfig()
-        guard ret.label != shownReturnLabel,
+        let proxy = textDocumentProxy
+        let isFieldEmpty = (proxy.documentContextBeforeInput?.isEmpty != false) &&
+            (proxy.documentContextAfterInput?.isEmpty != false) &&
+            !cachedHasSelection
+        let disabledByHost = (proxy.enablesReturnKeyAutomatically == true) && isFieldEmpty
+        let shouldAccent = (ret.label != "Return") && !disabledByHost
+        guard ret.label != shownReturnLabel || shouldAccent != shownReturnAccent,
               let returnKey = keyViews.first(where: { $0.spec.kind == .returnKey }) else { return }
         shownReturnLabel = ret.label
+        shownReturnAccent = shouldAccent
         returnKey.accessibilityLabel = ret.label
+        returnKey.accessibilityTraits = disabledByHost ? [.keyboardKey, .notEnabled] : .keyboardKey
         returnKey.apply(
             label: ret.image == nil ? ret.label : "",
             systemImage: ret.image,
             isDark: isDarkTheme,
             isActiveModifier: false,
-            isAccentOverride: ret.label != "Return"
+            isAccentOverride: shouldAccent
         )
     }
 
@@ -1770,6 +1791,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         currentPage = page
         rebuildKeys()
         updateAutoCapitalization()
+        if UIAccessibility.isVoiceOverRunning {
+            let announcement: String
+            switch page {
+            case .letters: announcement = "Letters"
+            case .numbers: announcement = "Numbers"
+            case .symbols: announcement = "Symbols"
+            }
+            UIAccessibility.post(notification: .announcement, argument: announcement)
+        }
     }
 
     /// Inserts one key's text. Punctuation from any page, flick or popup ends the word and corrects it.
@@ -1889,6 +1919,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func fadeOutSwipeTrail() {
+        if UIAccessibility.isReduceMotionEnabled {
+            swipeTrailLayer.removeAnimation(forKey: "fadeTrail")
+            swipeTrailLayer.opacity = 0
+            swipeTrailLayer.path = nil
+            return
+        }
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             // A new swipe may already be drawing on this layer.
@@ -2198,6 +2234,25 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 for _ in removeText { textDocumentProxy.deleteBackward() }
                 if !auto.original.isEmpty { textDocumentProxy.insertText(auto.original) }
                 expect(String(baseBefore.dropLast(removeText.count)) + auto.original, in: docID)
+                scheduleDeferredRefresh()
+                return
+            }
+        }
+        // Native iOS behavior: one Backspace immediately after a swiped word deletes the whole word.
+        if let swiped = swipedWord, !swiped.isEmpty, !cachedHasSelection {
+            let hostMatches = (pre.before?.hasSuffix(swiped) == true)
+            let shadowMatches = (isOwnEditRecent && shadowBefore.hasSuffix(swiped))
+            if hostMatches || shadowMatches {
+                let docID = pre.context?.document ?? shadowDocumentID
+                let baseBefore = hostMatches ? (pre.before ?? shadowBefore) : shadowBefore
+                swipedWord = nil
+                clearPendingEdits()
+                lastLocalMutationTime = CACurrentMediaTime()
+                for _ in swiped { textDocumentProxy.deleteBackward() }
+                if let docID {
+                    historyTracker.recordDelete(swiped)
+                    expect(String(baseBefore.dropLast(swiped.count)), in: docID)
+                }
                 scheduleDeferredRefresh()
                 return
             }
@@ -2730,7 +2785,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         card.layer.shadowPath = UIBezierPath(roundedRect: card.bounds, cornerRadius: cornerRadius).cgPath
 
         let effect: UIVisualEffect
-        if #available(iOS 26.0, *), settings.useNativeGlassEffect {
+        if #available(iOS 26.0, *), settings.useNativeGlassEffect, !UIAccessibility.isReduceTransparencyEnabled {
             let glass = UIGlassEffect(style: .regular)
             glass.isInteractive = false
             glass.tintColor = isDarkTheme
