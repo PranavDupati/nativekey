@@ -206,7 +206,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     // Key preview callout (shown for ALL keys!) & long-press alternates
     private let keyCalloutView = UIView()
-    private let keyCalloutBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemChromeMaterialDark))
     private let keyCalloutLabel = UILabel()
     private let keyCalloutSubLabel = UILabel()
     private var alternatePopupView: UIView?
@@ -246,19 +245,23 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             controller.applyHeightConstraint()
         }
 
-        // Defer non-critical engine warm-up so cold launches (especially in Spotlight / rapid app
-        // switches) stay fast and avoid iOS watchdog timeouts or Jetsam fallbacks to Apple's keyboard.
-        if settings.effectiveAutocorrectIntensity != .off {
-            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 0.25) {
-                _ = AutocorrectEngine.shared
-            }
-        }
-        DispatchQueue.global(qos: .background).asyncAfter(deadline: .now() + 1.0) {
+        // Load the dictionaries once the keys are up. Until then the bar does without them, because
+        // waiting for them here would freeze the first keystroke (about 50 ms on an M4, more on an A13).
+        suggestionEngine.usesDictionary = false
+        Task.detached(priority: .userInitiated) { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            await self?.dictionaryDidLoad(AutocorrectEngine.shared)
             _ = SwipeTypingEngine.shared
         }
 
         ensureSettingsActionAccessible(&settings)
         applyHeightConstraint() // `viewWillAppear` themes and builds the keys once the field is known.
+    }
+
+    private func dictionaryDidLoad(_ engine: AutocorrectEngine) {
+        autocorrectEngine = engine
+        suggestionEngine.usesDictionary = true
+        scheduleDeferredRefresh()
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -548,21 +551,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keyCalloutView.layer.shadowOffset = CGSize(width: 0, height: 4)
         keyCalloutView.layer.shadowRadius = 8
 
-        // Zero-cost crisp frosted surface (no live UIBlurEffect backdrop pass per keystroke in Spotlight!).
-        keyCalloutBlurView.effect = nil
-        keyCalloutBlurView.layer.cornerRadius = 15
-        keyCalloutBlurView.layer.cornerCurve = .continuous
-        keyCalloutBlurView.clipsToBounds = true
-        keyCalloutBlurView.isUserInteractionEnabled = false
-        keyCalloutView.addSubview(keyCalloutBlurView)
-
         keyCalloutLabel.font = .systemFont(ofSize: 32, weight: .regular)
         keyCalloutLabel.textAlignment = .center
-        keyCalloutBlurView.contentView.addSubview(keyCalloutLabel)
+        keyCalloutView.addSubview(keyCalloutLabel)
 
         keyCalloutSubLabel.font = .systemFont(ofSize: 10.5, weight: .medium)
         keyCalloutSubLabel.textAlignment = .center
-        keyCalloutBlurView.contentView.addSubview(keyCalloutSubLabel)
+        keyCalloutView.addSubview(keyCalloutSubLabel)
 
         view.addSubview(keyCalloutView)
     }
@@ -684,8 +679,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         keyCalloutView.layer.borderColor = dark
             ? UIColor.white.withAlphaComponent(0.18).cgColor
             : UIColor.black.withAlphaComponent(0.10).cgColor
-        keyCalloutBlurView.effect = nil
-        keyCalloutBlurView.contentView.backgroundColor = .clear
         keyCalloutLabel.textColor = dark ? .white : .label
         keyCalloutSubLabel.textColor = dark ? UIColor.white.withAlphaComponent(0.58) : .secondaryLabel
         swipeTrailLayer.strokeColor = dark
@@ -816,18 +809,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func refreshKeyColorsAndLabels() {
+        let dark = isDarkTheme
         for keyView in keyViews {
             keyView.apply(
                 label: keyView.spec.label,
                 flickLabel: visibleFlickLabel(for: keyView.spec),
                 systemImage: keyView.spec.systemImage,
-                isDark: isDarkTheme,
+                isDark: dark,
                 isActiveModifier: keyView.spec.kind == .shift && shiftState != .lowercase,
                 usesNativeGlass: settings.useNativeGlassEffect
             )
             // Shift changes its icon in place, so its spec still holds the icon it was built with.
             if keyView.spec.kind == .shift {
-                keyView.updateForShiftState(shiftState, isDark: isDarkTheme)
+                keyView.updateForShiftState(shiftState, isDark: dark)
             }
         }
         shownReturnLabel = nil
@@ -839,8 +833,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         guard shiftState != newState else { return }
         shiftState = newState
         guard currentPage == .letters else { return }
+        let dark = isDarkTheme // Asks the host, so once rather than per key.
         for keyView in keyViews {
-            keyView.updateForShiftState(shiftState, isDark: isDarkTheme)
+            keyView.updateForShiftState(shiftState, isDark: dark)
         }
     }
 
@@ -1101,7 +1096,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let point = touch.location(in: keysSurface)
             guard let key = nearestKey(to: point, adaptive: currentPage == .letters) else { continue }
 
-            let session = TouchSession(id: ObjectIdentifier(touch), key: key, point: point, document: cachedTraitsDocID)
+            // Only Backspace checks that focus did not move while it was held.
+            let session = TouchSession(id: ObjectIdentifier(touch), key: key, point: point,
+                                       document: key.spec.kind == .backspace ? safeDocumentID(of: textDocumentProxy) : nil)
             activeSessions[session.id] = session
             key.setPressed(true)
 
@@ -1172,7 +1169,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     updateBackspaceScrub(for: session, currentPoint: point)
                     continue
                 }
-                if session.mode == .backspaceRepeat && dx < -10 {
+                // Once it repeats, a thumb creeping left must not stop it.
+                if session.mode == .backspaceRepeat && !session.backspaceRepeatFired && dx < -10 {
                     if startBackspaceScrub(for: session, currentPoint: point) {
                         continue
                     }
@@ -1479,14 +1477,16 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     /// Inserts one key's text. Punctuation from any page, flick or popup ends the word and corrects it.
     private func insertKeyText(_ text: String) {
+        // `insertPunctuation` clears the context before it comes back here.
+        if autoSpaceContext != nil, ".,?!".contains(text) { return insertPunctuation(text) }
         if ".,?!;:)…\n".contains(text), applyPendingAutocorrect(trailing: text) { return }
         insertText(text)
     }
 
     /// The correction for `word`, which ends `before`, or nil when it should stay as typed.
     private func autocorrection(for word: String, in before: String, intensity: AutocorrectIntensity) -> String? {
-        if autocorrectEngine == nil { autocorrectEngine = .shared }
-        return autocorrectEngine?.correction(for: word, intensity: intensity) { word in
+        // Ending a word may wait for the dictionary. Refreshing the bar checks first and never does.
+        return (autocorrectEngine ?? .shared).correction(for: word, intensity: intensity) { word in
             // A capital in the middle of a sentence is a name.
             let lead = before.dropLast(word.count).trimmingCharacters(in: .whitespaces)
             if word.first?.isUppercase == true, let last = lead.last, !".!?\n".contains(last) { return true }
@@ -1623,7 +1623,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func readEditSnapshot(updateShadow: Bool = true) -> (context: EditContext?, before: String?, after: String?) {
         let proxy = textDocumentProxy
-        guard proxy.selectedText?.isEmpty != false else { return (nil, nil, nil) }
+        cachedHasSelection = proxy.selectedText?.isEmpty == false
+        guard !cachedHasSelection else { return (nil, nil, nil) }
         let before = proxy.documentContextBeforeInput
         guard before != nil || !proxy.hasText else { return (nil, nil, nil) }
         let after = proxy.documentContextAfterInput
@@ -2022,11 +2023,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.pendingRefreshScheduled = false
-            self.cachedHasSelection = (self.textDocumentProxy.selectedText?.isEmpty == false)
             // When the top bar is hidden, skip suggestion UI work entirely so Spotlight/Messages stay silky fast.
             guard self.shouldShowTopBar else {
+                self.cachedHasSelection = (self.textDocumentProxy.selectedText?.isEmpty == false)
                 if !self.isShiftManual && self.currentPage == .letters && self.shiftState != .capsLocked {
-                    self.updateAutoCapitalization(usingBefore: self.shadowDocumentID == nil ? nil : self.shadowBefore)
+                    let shadowIsCurrent = self.cachedTraitsDocID != nil && self.shadowDocumentID == self.cachedTraitsDocID
+                    self.updateAutoCapitalization(usingBefore: shadowIsCurrent ? self.shadowBefore : nil)
                 }
                 return
             }
@@ -2046,8 +2048,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         case .allCharacters: capitalize = true
         case .words: capitalize = before.last?.isWhitespace != false
         default:
-            capitalize = before.trimmingCharacters(in: .whitespaces).isEmpty ||
-                before.hasSuffix("\n") || before.hasSuffix(". ") || before.hasSuffix("! ") || before.hasSuffix("? ")
+            capitalize = SuggestionEngine.startsSentence(after: before)
         }
         setShiftStateInPlace(settings.autoCapitalize && capitalize ? .shifted : .lowercase)
     }
@@ -2075,13 +2076,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let count = useFullPadLayout ? 5 : 3
         // Inside a word there is nothing safe to offer: a tap would replace only its first half.
         let insideWord = snap.after?.first?.isLetter == true && snap.before?.last?.isLetter == true
-        var suggestions = insideWord
+        // Nor are sentence starters a replacement for selected text.
+        var suggestions = insideWord || cachedHasSelection
             ? Array(repeating: "", count: count)
             : suggestionEngine.suggestions(for: snap.before, maxCount: count)
 
         let autoIntensity = settings.effectiveAutocorrectIntensity
         let effectiveBefore = (snap.before?.isEmpty == false) ? snap.before : (shadowDocumentID == docID ? shadowBefore : snap.before)
-        if autoIntensity != .off,
+        if autoIntensity != .off, autocorrectEngine != nil,
            typedWordDocument == docID,
            isAutocorrectAllowedForField(),
            snap.after?.first?.isLetter != true,
@@ -2148,7 +2150,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             isFloating: isFloatingPadMode,
             bubbleActions: settings.bubbleTopBarActions,
             showSettingsInPredictions: drawerMode == .settings,
-            isDark: isDarkTheme,
+            isDark: appliedDark ?? isDarkTheme,
             clipboardCount: clipboardStore.items.count,
             canUndo: historyTracker.canUndo,
             canRedo: historyTracker.canRedo,
@@ -2187,11 +2189,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let clampedX = max(4, min(view.bounds.width - calloutWidth - 4, rect.midX - calloutWidth / 2))
 
         keyCalloutView.frame = CGRect(x: clampedX, y: clampedY, width: calloutWidth, height: calloutHeight)
-        keyCalloutBlurView.frame = keyCalloutView.bounds
         let cornerR: CGFloat = min(16, calloutHeight * 0.28)
         keyCalloutView.layer.cornerRadius = cornerR
         keyCalloutView.layer.shadowPath = UIBezierPath(roundedRect: keyCalloutView.bounds, cornerRadius: cornerR).cgPath
-        keyCalloutBlurView.layer.cornerRadius = cornerR
 
         if let hint = showFlickHint, calloutHeight >= 46 {
             keyCalloutLabel.frame = CGRect(x: 0, y: 2, width: calloutWidth, height: calloutHeight - 15)
@@ -2199,7 +2199,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             keyCalloutSubLabel.text = "↓ \(hint)"
             keyCalloutSubLabel.isHidden = false
         } else {
-            keyCalloutLabel.frame = keyCalloutBlurView.bounds
+            keyCalloutLabel.frame = keyCalloutView.bounds
             keyCalloutSubLabel.isHidden = true
         }
         keyCalloutLabel.font = .systemFont(ofSize: calloutHeight < 50 ? 28 : 32, weight: .regular)

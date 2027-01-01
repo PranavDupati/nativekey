@@ -205,6 +205,9 @@ public final class SuggestionEngine {
         return map
     }()
 
+    /// False until the 25k dictionary is in memory, so the keyboard never waits for it mid-keystroke.
+    public var usesDictionary = true
+
     public init() {}
 
     /// While a word is being typed, slots without a match come back as "" rather than as unrelated
@@ -259,7 +262,7 @@ public final class SuggestionEngine {
         }
 
         // The curated list is small, so fill up from the 25k dictionary.
-        if results.count < maxCount {
+        if usesDictionary, results.count < maxCount {
             for word in AutocorrectEngine.shared.completions(of: lower, limit: maxCount * 2) where results.count < maxCount {
                 let formatted = cased(word, preservesCase: false)
                 if !results.contains(where: { $0.caseInsensitiveCompare(formatted) == .orderedSame }) {
@@ -277,6 +280,16 @@ public final class SuggestionEngine {
         let lower = word.lowercased()
         guard lower.contains("’") || lower.contains("‘") else { return lower }
         return lower.replacingOccurrences(of: "’", with: "'").replacingOccurrences(of: "‘", with: "'")
+    }
+
+    /// Whether the next letter begins a sentence. An opening quote belongs to that next word.
+    nonisolated public static func startsSentence(after text: String) -> Bool {
+        var rest = Substring(text)
+        while let last = rest.last, "\"'“‘".contains(last) { rest.removeLast() }
+        let beforeQuotes = rest.endIndex
+        while let last = rest.last, last.isWhitespace, !last.isNewline { rest.removeLast() }
+        guard let last = rest.last else { return true }
+        return last.isNewline || (rest.endIndex < beforeQuotes && ".!?".contains(last))
     }
 
     /// Zero-intermediate-array reverse slice extraction.

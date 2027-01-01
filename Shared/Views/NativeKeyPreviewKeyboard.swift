@@ -737,7 +737,7 @@ public struct NativeKeyPreviewKeyboard: View {
         guard !text.isEmpty else { return }
         let removed = String(text.removeLast())
         historyTracker.recordDelete(removed)
-        if settings.autoCapitalize && currentPage == .letters && (text.isEmpty || text.hasSuffix("\n") || text.hasSuffix(". ") || text.hasSuffix("! ") || text.hasSuffix("? ")) {
+        if settings.autoCapitalize && currentPage == .letters && SuggestionEngine.startsSentence(after: text) {
             shiftState = .shifted
         }
     }

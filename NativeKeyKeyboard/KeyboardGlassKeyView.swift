@@ -35,7 +35,6 @@ final class KeyboardGlassKeyView: UIView {
         backgroundContainer.isUserInteractionEnabled = false
         backgroundContainer.layer.cornerCurve = .continuous
         backgroundContainer.layer.cornerRadius = 9.0
-        backgroundContainer.clipsToBounds = true
         addSubview(backgroundContainer)
 
         flickLabelView.isUserInteractionEnabled = false

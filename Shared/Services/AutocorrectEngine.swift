@@ -314,6 +314,8 @@ public final class AutocorrectEngine: Sendable {
         guard lower.count >= 2 && lower.count <= 24,
               lower.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { return }
         ignoredWordsInSession.withLock { _ = $0.insert(lower) }
+        // Backspacing over "the " once must not switch off "teh" for good.
+        guard Self.commonFixes[lower] == nil else { return }
         let snapshot = learnedWords.withLock { set -> Set<String>? in
             guard set.insert(lower).inserted else { return nil }
             return set
