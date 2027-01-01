@@ -169,7 +169,7 @@ public final class SuggestionEngine {
 
     /// Direct contraction completions so typing "dont" surfaces "don't" immediately in slot 1.
     private static let contractionMap: [String: String] = [
-        "im": "I'm", "ive": "I've", "id": "I'd",
+        "im": "I'm", "ive": "I've", "ill": "I'll", "id": "I'd",
         "dont": "don't", "cant": "can't", "wont": "won't",
         "didnt": "didn't", "isnt": "isn't", "arent": "aren't",
         "wasnt": "wasn't", "werent": "weren't", "havent": "haven't",

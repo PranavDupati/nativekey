@@ -396,6 +396,7 @@ public final class AutocorrectEngine: Sendable {
     public func correction(
         for rawWord: String,
         intensity: AutocorrectIntensity = .balanced,
+        previousWord: String? = nil,
         isProtected: (String) -> Bool = { _ in false }
     ) -> String? {
         // Index entries have at most 16 letters. Bound deletion work for long tokens.
@@ -432,15 +433,24 @@ public final class AutocorrectEngine: Sendable {
             learnedWords.withLock { $0.contains(lower) }
         if isIgnored { return nil }
 
-        // These spellings have common literal meanings, including the acronym ID.
-        if Self.literalWords.contains(lower) { return nil }
-
         // Skip ALL-CAPS acronyms unless it's a known typo like "TEH".
+        // Ambiguous contraction/word pairs ("ID", "ILL", "LETS") always stay intact in ALL CAPS.
         if rawWord.count >= 2 && hasUpper && allUpper && letterCount == rawWord.utf8.count {
+            if Self.literalWords.contains(lower) { return nil }
             if let mapped = Self.commonFixes[lower] {
                 return mapped.uppercased()
             }
             return nil
+        }
+
+        // Context-aware contractions that are also real words ("ill"/"I'll", "id"/"I'd", "lets"/"let's").
+        // Light mode leaves them untouched; Balanced/Aggressive fix them unless the preceding word signals literal use.
+        if Self.literalWords.contains(lower) {
+            guard intensity == .balanced || intensity == .aggressive else { return nil }
+            if let prev = previousWord?.lowercased(),
+               Self.literalContextBefore[lower]?.contains(prev) == true {
+                return nil
+            }
         }
 
         // Leave mixed-case names and non-English words intact.
@@ -491,8 +501,9 @@ public final class AutocorrectEngine: Sendable {
                     maxAllowedCost = len <= 4 ? 1.04 : 1.65 // Just under swapping in a far key (1.05).
                     allowEdit2 = false
                 case .aggressive:
-                    maxAllowedCost = len <= 4 ? 1.48 : 2.15
-                    allowEdit2 = len >= 5 && len <= 15
+                    // Keep edit-2 off short words (len <= 6) so names/usernames aren't rewritten (e.g. "sankew" -> "snake").
+                    maxAllowedCost = len <= 4 ? 1.35 : (len <= 6 ? 1.55 : 2.05)
+                    allowEdit2 = len >= 7 && len <= 15
                 }
 
                 let seenCap = allowEdit2 ? 128 : 64
@@ -614,8 +625,8 @@ public final class AutocorrectEngine: Sendable {
                             if c0 >= 0 && c0 < 26 {
                                 let lo = Int(top6kFirstOffsets[c0])
                                 let hi = Int(top6kFirstOffsets[c0 + 1])
-                                // Below 2.1, so two far keys never pass: "sanjay" is not "santa".
-                                let fuzzyCap: Float = intensity == .aggressive ? 2.55 : min(2.0, Float(len) * 0.28)
+                                // Below 2.1 in balanced mode, so two far keys never pass: "sanjay" is not "santa".
+                                let fuzzyCap: Float = intensity == .aggressive ? min(2.35, Float(len) * 0.30) : min(2.0, Float(len) * 0.28)
                                 for pos in lo..<hi {
                                     let idx = Int(top6kFirstWords[pos])
                                     let candLen = Int(lengths[idx])
@@ -899,6 +910,30 @@ public final class AutocorrectEngine: Sendable {
     /// Contractions without their apostrophe that are also ordinary words.
     private static let literalWords: Set<String> = ["id", "ill", "lets"]
 
+    /// Preceding words that indicate literal usage of `literalWords` rather than a contraction.
+    private static let literalContextBefore: [String: Set<String>] = [
+        "ill": [
+            "feel", "felt", "feels", "feeling", "was", "am", "is", "are", "were", "be", "been",
+            "being", "very", "so", "too", "look", "looks", "looked", "seem", "seems", "seemed",
+            "got", "get", "getting", "fall", "fell", "fallen", "taken", "mentally", "physically",
+            "terminally", "seriously", "critically", "severely", "chronically", "gravely", "badly",
+            "deathly", "violently"
+        ],
+        "id": [
+            "my", "your", "his", "her", "our", "their", "the", "a", "an", "this", "that", "no",
+            "any", "some", "each", "every", "photo", "user", "apple", "face", "touch", "caller",
+            "student", "valid", "state", "fake", "new", "old", "same", "other", "unique", "order",
+            "device", "session", "driver", "national", "tax", "gov", "government", "login", "email",
+            "team", "bundle", "app", "doc", "document", "message", "client", "project", "account",
+            "member", "customer", "employee", "transaction", "card", "number", "tag", "name"
+        ],
+        "lets": [
+            "he", "she", "it", "who", "that", "this", "which", "someone", "anyone", "everyone",
+            "nobody", "mom", "dad", "boss", "system", "ios", "app", "apple", "always", "never",
+            "still", "just", "also", "only", "usually", "often", "sometimes", "rarely"
+        ]
+    ]
+
     /// Explicit, abusive or sensitive words that must not replace what someone typed.
     /// Typing them on purpose still works, and a swipe only yields them when no other word fits.
     static let neverSuggested: Set<String> = [
@@ -954,7 +989,9 @@ public final class AutocorrectEngine: Sendable {
         "i'm": "I'm", "i've": "I've", "i'll": "I'll", "i'd": "I'd", "icant": "I can't",
         "itll": "it'll", "thatll": "that'll", "theyll": "they'll", "youll": "you'll", "youd": "you'd",
         "theyd": "they'd", "hed": "he'd", "whod": "who'd", "wheres": "where's", "whens": "when's",
-        "hows": "how's", "whys": "why's", "aint": "ain't", "yall": "y'all", "mustnt": "mustn't",
+        "hows": "how's", "whys": "why's", "heres": "here's", "aint": "ain't", "yall": "y'all", "mustnt": "mustn't",
+        "whatd": "what'd", "whered": "where'd", "howd": "how'd", "whenll": "when'll",
+        "wherell": "where'll", "whatll": "what'll", "wholl": "who'll",
         "neednt": "needn't", "mightnt": "mightn't", "couldve": "could've", "wouldve": "would've",
         "shouldve": "should've", "mightve": "might've", "mustve": "must've", "didn": "didn't",
         "oclock": "o'clock", "maam": "ma'am", "dosent": "doesn't", "dosnt": "doesn't",

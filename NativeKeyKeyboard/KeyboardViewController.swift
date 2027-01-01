@@ -1593,10 +1593,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         // Ending a word may wait for the dictionary. Refreshing the bar checks first and never does.
         let engine = autocorrectEngine ?? .shared
         autocorrectEngine = engine
-        return engine.correction(for: word, intensity: intensity) { word in
+        let prefix = before.dropLast(word.count).trimmingCharacters(in: .whitespaces)
+        let prevWord: String? = {
+            guard let last = prefix.last, last.isLetter || last == "'" || last == "’" else { return nil }
+            var start = prefix.endIndex
+            while start > prefix.startIndex {
+                let p = prefix.index(before: start)
+                let ch = prefix[p]
+                guard ch.isLetter || ch == "'" || ch == "’" else { break }
+                start = p
+            }
+            return String(prefix[start...])
+        }()
+        return engine.correction(for: word, intensity: intensity, previousWord: prevWord) { word in
             // A capital in the middle of a sentence is a name.
-            let lead = before.dropLast(word.count).trimmingCharacters(in: .whitespaces)
-            if word.first?.isUppercase == true, let last = lead.last, !".!?\n".contains(last) { return true }
+            if word.first?.isUppercase == true, let last = prefix.last, !".!?\n".contains(last) { return true }
             if word.count <= 2 { return false }
             if let cached = self.spellCheckCache[word] { return cached }
             let range = NSRange(location: 0, length: word.utf16.count)

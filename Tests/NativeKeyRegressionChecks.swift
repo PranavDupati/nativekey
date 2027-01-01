@@ -73,7 +73,7 @@ struct NativeKeyRegressionChecks {
         precondition(engine.correction(for: String(repeating: "q", count: 10000)) == nil)
         precondition(engine.correction(for: "Teh") == "The")
         precondition(engine.correction(for: "dont") == "don't")
-        for literal in ["ID", "ill", "lets", "GitHub", "café", "Tom's", "Friday's", "'hello",
+        for literal in ["ID", "GitHub", "café", "Tom's", "Friday's", "'hello",
                         "Tom’s", "Friday’s", "‘hello", "’hello",
                         "cannot", "css", "api", "cpu", "gpu", "sql", "json", "url", "yaml",
                         "backend", "frontend", "readme", "fallback", "hotkey", "texting",
@@ -83,6 +83,23 @@ struct NativeKeyRegressionChecks {
             precondition(engine.correction(for: literal) == nil, "unexpected edit for \(literal)")
             precondition(engine.correction(for: literal, intensity: .light) == nil, "unexpected light edit for \(literal)")
         }
+        // Context-aware contractions: fix in Balanced/Aggressive, keep literal after cues, keep untouched in Light.
+        precondition(engine.correction(for: "ill") == "I'll")
+        precondition(engine.correction(for: "Ill") == "I'll")
+        precondition(engine.correction(for: "ill", previousWord: "and") == "I'll")
+        precondition(engine.correction(for: "ill", previousWord: "feel") == nil)
+        precondition(engine.correction(for: "ill", previousWord: "was") == nil)
+        precondition(engine.correction(for: "ill", intensity: .light) == nil)
+        precondition(engine.correction(for: "lets") == "let's")
+        precondition(engine.correction(for: "Lets") == "Let's")
+        precondition(engine.correction(for: "lets", previousWord: "she") == nil)
+        precondition(engine.correction(for: "lets", intensity: .light) == nil)
+        precondition(engine.correction(for: "id") == "I'd")
+        precondition(engine.correction(for: "id", previousWord: "my") == nil)
+        precondition(engine.correction(for: "ID", intensity: .aggressive) == nil)
+        // Aggressive mode must not rewrite short names/usernames via edit-2.
+        precondition(engine.correction(for: "sankew", intensity: .aggressive) == nil)
+        precondition(engine.correction(for: "pranav", intensity: .aggressive) == nil)
         // The app passes the system spell checker as `isProtected`, for names and words outside the list.
         precondition(engine.correction(for: "Margot", isProtected: { $0 == "Margot" }) == nil)
         precondition(engine.correction(for: "teh", isProtected: { _ in true }) == "the")
