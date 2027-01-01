@@ -17,7 +17,7 @@ final class KeyboardGlassKeyView: UIView {
     private var flickProgress: CGFloat = 0
     private var flickColor: UIColor = .white
     private var restFlickColor: UIColor = .white
-    private var flickRestRGBA: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) = (1, 1, 1, 0.44)
+    private var flickRestRGBA: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) = (1, 1, 1, 0.36)
     private var flickPeakRGBA: (r: CGFloat, g: CGFloat, b: CGFloat, a: CGFloat) = (1, 1, 1, 1.0)
     private var flickPressedBgColor: UIColor = UIColor.white.withAlphaComponent(0.11)
     private var isFlickHoldingDark: Bool = false
@@ -171,8 +171,9 @@ final class KeyboardGlassKeyView: UIView {
         let h = bounds.height
         guard h > 8 else { return }
         let fullFontSize = flickFontHeight > 0 ? flickFontHeight : max(15.0, min(22.0, h * 0.44))
-        let restScale: CGFloat = 0.60
-        let restCenterY: CGFloat = h * 0.253
+        // Matches iPadOS Q–P resting proportion (cap height ~0.144 H, subtle muted hint at top).
+        let restScale: CGFloat = 0.46
+        let restCenterY: CGFloat = h * 0.255
         let activeCenterY: CGFloat = h * 0.514
         let p = flickProgress
 
@@ -199,7 +200,7 @@ final class KeyboardGlassKeyView: UIView {
         }
         flickLabelView.alpha = 1.0
 
-        let mainRestCenterY: CGFloat = h * 0.695
+        let mainRestCenterY: CGFloat = h * 0.675
         let q = min(1.0, p / Self.flickSplitProgress)
         let mainAlpha = 1.0 - q
         let mainScale = 1.0 - 0.38 * q
@@ -479,9 +480,9 @@ final class KeyboardGlassKeyView: UIView {
                 backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
             }
             flickColor = .white
-            restFlickColor = UIColor.white.withAlphaComponent(0.44)
+            restFlickColor = UIColor.white.withAlphaComponent(0.36)
             flickPeakRGBA = (1, 1, 1, 1.0)
-            flickRestRGBA = (1, 1, 1, 0.44)
+            flickRestRGBA = (1, 1, 1, 0.36)
             flickPressedBgColor = UIColor.white.withAlphaComponent(solidFill ? 0.18 : 0.10)
             flickLastColorWasPeak = false
             flickLabelView.textColor = (flickProgress >= Self.flickSplitProgress) ? flickColor : restFlickColor
@@ -509,9 +510,9 @@ final class KeyboardGlassKeyView: UIView {
                 backgroundContainer.layer.borderColor = UIColor.black.withAlphaComponent(0.04).cgColor
             }
             flickColor = UIColor(white: 0.06, alpha: 0.96)
-            restFlickColor = UIColor.black.withAlphaComponent(0.45)
+            restFlickColor = UIColor.black.withAlphaComponent(0.36)
             flickPeakRGBA = (0.06, 0.06, 0.06, 0.96)
-            flickRestRGBA = (0, 0, 0, 0.45)
+            flickRestRGBA = (0, 0, 0, 0.36)
             flickPressedBgColor = UIColor(white: 0.78, alpha: solidFill ? 1.0 : 0.88)
             flickLastColorWasPeak = false
             flickLabelView.textColor = (flickProgress >= Self.flickSplitProgress) ? flickColor : restFlickColor
