@@ -23,6 +23,7 @@ public enum KeyKind: Equatable, Sendable {
     case returnKey
     case dismiss
     case shortcut(TopBarAction)
+    case customButton
 }
 
 public struct KeySpec: Identifiable, Equatable, Sendable {
@@ -115,6 +116,7 @@ public enum KeyboardLayoutData {
         showNumberRow: Bool = false,
         leftSpaceAction: SpaceSideKeyAction = .comma,
         rightSpaceAction: SpaceSideKeyAction = .period,
+        customSpaceButton: CustomSpaceButtonConfig? = nil,
         returnLabel: String = "Search",
         returnSystemImage: String? = "magnifyingglass"
     ) -> [[KeySpec]] {
@@ -139,6 +141,7 @@ public enum KeyboardLayoutData {
                 showCommaAndPeriod: showSideSlots,
                 leftSpaceAction: leftSpaceAction,
                 rightSpaceAction: rightSpaceAction,
+                customSpaceButton: customSpaceButton,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
@@ -344,19 +347,35 @@ public enum KeyboardLayoutData {
         matchLettersOuterWidths: Bool = false,
         leftSpaceAction: SpaceSideKeyAction = .comma,
         rightSpaceAction: SpaceSideKeyAction = .period,
+        customSpaceButton: CustomSpaceButtonConfig? = nil,
         returnLabel: String,
         returnSystemImage: String?
     ) -> [KeySpec] {
-        let keepOuter = showCommaAndPeriod || matchLettersOuterWidths
+        let customPlacement = (customSpaceButton?.placement ?? .off)
+        let customSpec: KeySpec? = (customPlacement != .off) ? customSpaceButton.map {
+            KeySpec(
+                id: "customSpaceButton-\($0.sfSymbol)",
+                kind: .customButton,
+                label: "",
+                systemImage: $0.sfSymbol,
+                widthWeight: 0.90,
+                isSecondary: true
+            )
+        } : nil
+        let keepOuter = showCommaAndPeriod || matchLettersOuterWidths || customSpec != nil
         var row: [KeySpec] = [
             KeySpec(id: "mode", kind: leftMode, label: leftLabel, widthWeight: keepOuter ? 1.55 : 2.15, isSecondary: true)
         ]
 
+        if customPlacement == .left, let customSpec {
+            row.append(customSpec)
+        }
         if showCommaAndPeriod {
             row.append(sideKeySpec(id: "spaceLeft", action: leftSpaceAction))
         }
 
-        let spaceWeight: Double = showCommaAndPeriod ? 4.65 : (matchLettersOuterWidths ? 6.45 : 5.15)
+        let baseSpaceWeight: Double = showCommaAndPeriod ? 4.65 : (matchLettersOuterWidths ? 6.45 : 5.15)
+        let spaceWeight: Double = max(2.85, baseSpaceWeight - (customSpec != nil ? 0.90 : 0.0))
         row.append(
             KeySpec(
                 id: "space",
@@ -368,6 +387,9 @@ public enum KeyboardLayoutData {
 
         if showCommaAndPeriod {
             row.append(sideKeySpec(id: "spaceRight", action: rightSpaceAction))
+        }
+        if customPlacement == .right, let customSpec {
+            row.append(customSpec)
         }
 
         row.append(

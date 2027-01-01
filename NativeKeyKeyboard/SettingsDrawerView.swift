@@ -25,6 +25,9 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleShowTopBar(_ enabled: Bool)
     func settingsDrawerDidToggleBubbleTopBar(_ enabled: Bool)
     func settingsDrawerDidSetSpaceSideKey(_ action: SpaceSideKeyAction, placement: ShortcutPlacement)
+    func settingsDrawerDidUpdateCustomSpaceButton(_ config: CustomSpaceButtonConfig)
+    func settingsDrawerDidRequestPasteCustomURL()
+    func settingsDrawerDidRequestPasteCustomSymbol()
     func settingsDrawerDidClose()
 }
 
@@ -108,6 +111,20 @@ final class SettingsDrawerView: UIView {
     private let bubbleBarSwitch = UISwitch()
     private let shortcutsHeader = DrawerSectionHeader(title: "Shortcuts")
     private let shortcutsCard = DrawerGroupedCard()
+    private let customBtnHeader = DrawerSectionHeader(title: "Custom Button")
+    private let customBtnCard = DrawerGroupedCard()
+    private let customBtnPlacementControl = UISegmentedControl(items: CustomSpaceButtonPlacement.allCases.map(\.title))
+    private let customBtnModeControl = UISegmentedControl(items: CustomSpaceButtonMode.allCases.map(\.title))
+    private var customBtnModeRow: UIView?
+    private var customBtnActionRow: UIView?
+    private var customBtnURLRow: UIView?
+    private var customBtnIconRow: UIView?
+    private var customBtnActionButtons: [(action: TopBarAction, button: UIButton)] = []
+    private var customBtnSymbolButtons: [(symbol: String, button: UIButton)] = []
+    private let customBtnURLLabel = UILabel()
+    private let customBtnPasteURLButton = UIButton(type: .system)
+    private let customBtnClearURLButton = UIButton(type: .system)
+    private let customBtnPasteSymbolButton = UIButton(type: .system)
     private let spaceSideHeader = DrawerSectionHeader(title: "Spacebar Keys")
     private let spaceSideCard = DrawerGroupedCard()
     private var topBarModeRowContainer: UIView?
@@ -390,6 +407,9 @@ final class SettingsDrawerView: UIView {
         bubbleBarRowView = bubbleBuilt.row
         styleCard.addRow(bubbleBuilt.row)
 
+        // Custom Raycast-style spacebar button (keeps both comma & period!)
+        setupCustomButtonCard()
+
         // Single grouped card for all Top Bar Shortcuts
         for action in TopBarAction.allCases {
             let built = makeShortcutRow(for: action)
@@ -404,11 +424,236 @@ final class SettingsDrawerView: UIView {
 
         topBarStack.addArrangedSubview(styleCard)
         topBarStack.setCustomSpacing(DrawerMetrics.sectionSpacing, after: styleCard)
+        topBarStack.addArrangedSubview(customBtnHeader)
+        topBarStack.addArrangedSubview(customBtnCard)
+        topBarStack.setCustomSpacing(DrawerMetrics.sectionSpacing, after: customBtnCard)
         topBarStack.addArrangedSubview(shortcutsHeader)
         topBarStack.addArrangedSubview(shortcutsCard)
         topBarStack.addArrangedSubview(spaceSideHeader)
         topBarStack.addArrangedSubview(spaceSideCard)
     }
+
+    private func setupCustomButtonCard() {
+        // Row 1: Placement (Off / L / R)
+        let placementRow = UIView()
+        placementRow.translatesAutoresizingMaskIntoConstraints = false
+        let placementLabel = UILabel()
+        placementLabel.text = "Beside Spacebar"
+        placementLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        placementLabel.translatesAutoresizingMaskIntoConstraints = false
+        placementRow.addSubview(placementLabel)
+        primaryLabels.append(placementLabel)
+
+        customBtnPlacementControl.translatesAutoresizingMaskIntoConstraints = false
+        customBtnPlacementControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let all = CustomSpaceButtonPlacement.allCases
+            let idx = max(0, min(all.count - 1, self.customBtnPlacementControl.selectedSegmentIndex))
+            var cfg = self.currentCustomConfig
+            cfg.placement = all[idx]
+            self.delegate?.settingsDrawerDidUpdateCustomSpaceButton(cfg)
+        }, for: .valueChanged)
+        placementRow.addSubview(customBtnPlacementControl)
+        NSLayoutConstraint.activate([
+            placementRow.heightAnchor.constraint(equalToConstant: DrawerMetrics.rowHeight),
+            placementLabel.leadingAnchor.constraint(equalTo: placementRow.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            placementLabel.centerYAnchor.constraint(equalTo: placementRow.centerYAnchor),
+            customBtnPlacementControl.trailingAnchor.constraint(equalTo: placementRow.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            customBtnPlacementControl.centerYAnchor.constraint(equalTo: placementRow.centerYAnchor),
+            customBtnPlacementControl.widthAnchor.constraint(equalToConstant: 102),
+            customBtnPlacementControl.heightAnchor.constraint(equalToConstant: 24)
+        ])
+        customBtnCard.addRow(placementRow)
+
+        // Row 2: Mode (Built-in / App URL)
+        let modeRow = UIView()
+        modeRow.translatesAutoresizingMaskIntoConstraints = false
+        customBtnModeControl.translatesAutoresizingMaskIntoConstraints = false
+        customBtnModeControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let all = CustomSpaceButtonMode.allCases
+            let idx = max(0, min(all.count - 1, self.customBtnModeControl.selectedSegmentIndex))
+            var cfg = self.currentCustomConfig
+            cfg.mode = all[idx]
+            self.delegate?.settingsDrawerDidUpdateCustomSpaceButton(cfg)
+        }, for: .valueChanged)
+        modeRow.addSubview(customBtnModeControl)
+        NSLayoutConstraint.activate([
+            customBtnModeControl.topAnchor.constraint(equalTo: modeRow.topAnchor, constant: 7),
+            customBtnModeControl.leadingAnchor.constraint(equalTo: modeRow.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            customBtnModeControl.trailingAnchor.constraint(equalTo: modeRow.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            customBtnModeControl.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight),
+            customBtnModeControl.bottomAnchor.constraint(equalTo: modeRow.bottomAnchor, constant: -7)
+        ])
+        customBtnModeRow = modeRow
+        customBtnCard.addRow(modeRow)
+
+        // Row 3a: Built-in action picker strip
+        let actionScroll = UIScrollView()
+        actionScroll.showsHorizontalScrollIndicator = false
+        actionScroll.delaysContentTouches = false
+        actionScroll.translatesAutoresizingMaskIntoConstraints = false
+        let actionStack = UIStackView()
+        actionStack.axis = .horizontal
+        actionStack.spacing = 6
+        actionStack.translatesAutoresizingMaskIntoConstraints = false
+        actionScroll.addSubview(actionStack)
+        for action in CustomSpaceButtonConfig.presetActions {
+            let btn = UIButton(type: .system)
+            var cfg = UIButton.Configuration.plain()
+            cfg.title = action.title
+            cfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                var out = incoming
+                out.font = .systemFont(ofSize: 11.5, weight: .medium)
+                return out
+            }
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
+            cfg.cornerStyle = .capsule
+            btn.configuration = cfg
+            btn.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                var next = self.currentCustomConfig
+                next.action = action
+                self.delegate?.settingsDrawerDidUpdateCustomSpaceButton(next)
+            }, for: .touchUpInside)
+            actionStack.addArrangedSubview(btn)
+            customBtnActionButtons.append((action: action, button: btn))
+        }
+        let actionRow = UIView()
+        actionRow.translatesAutoresizingMaskIntoConstraints = false
+        actionRow.addSubview(actionScroll)
+        NSLayoutConstraint.activate([
+            actionRow.heightAnchor.constraint(equalToConstant: 40),
+            actionScroll.topAnchor.constraint(equalTo: actionRow.topAnchor),
+            actionScroll.bottomAnchor.constraint(equalTo: actionRow.bottomAnchor),
+            actionScroll.leadingAnchor.constraint(equalTo: actionRow.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            actionScroll.trailingAnchor.constraint(equalTo: actionRow.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            actionStack.topAnchor.constraint(equalTo: actionScroll.contentLayoutGuide.topAnchor, constant: 6),
+            actionStack.bottomAnchor.constraint(equalTo: actionScroll.contentLayoutGuide.bottomAnchor, constant: -6),
+            actionStack.leadingAnchor.constraint(equalTo: actionScroll.contentLayoutGuide.leadingAnchor),
+            actionStack.trailingAnchor.constraint(equalTo: actionScroll.contentLayoutGuide.trailingAnchor),
+            actionStack.heightAnchor.constraint(equalToConstant: 28)
+        ])
+        customBtnActionRow = actionRow
+        customBtnCard.addRow(actionRow)
+
+        // Row 3b: App / Shortcut URL row (one-tap Paste URL + Clear)
+        let urlRow = UIView()
+        urlRow.translatesAutoresizingMaskIntoConstraints = false
+        customBtnURLLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        customBtnURLLabel.lineBreakMode = .byTruncatingMiddle
+        customBtnURLLabel.translatesAutoresizingMaskIntoConstraints = false
+        urlRow.addSubview(customBtnURLLabel)
+
+        var pasteCfg = UIButton.Configuration.plain()
+        pasteCfg.title = "Paste URL"
+        pasteCfg.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = .systemFont(ofSize: 11.5, weight: .semibold)
+            return out
+        }
+        pasteCfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 9, bottom: 4, trailing: 9)
+        pasteCfg.cornerStyle = .capsule
+        customBtnPasteURLButton.configuration = pasteCfg
+        customBtnPasteURLButton.translatesAutoresizingMaskIntoConstraints = false
+        customBtnPasteURLButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        customBtnPasteURLButton.addAction(UIAction { [weak self] _ in
+            self?.delegate?.settingsDrawerDidRequestPasteCustomURL()
+        }, for: .touchUpInside)
+        urlRow.addSubview(customBtnPasteURLButton)
+
+        var clearCfg = UIButton.Configuration.plain()
+        clearCfg.image = UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .medium))
+        clearCfg.contentInsets = .zero
+        customBtnClearURLButton.configuration = clearCfg
+        customBtnClearURLButton.accessibilityLabel = "Clear shortcut URL"
+        customBtnClearURLButton.translatesAutoresizingMaskIntoConstraints = false
+        customBtnClearURLButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            var next = self.currentCustomConfig
+            next.urlString = ""
+            self.delegate?.settingsDrawerDidUpdateCustomSpaceButton(next)
+        }, for: .touchUpInside)
+        urlRow.addSubview(customBtnClearURLButton)
+
+        NSLayoutConstraint.activate([
+            urlRow.heightAnchor.constraint(equalToConstant: 42),
+            customBtnURLLabel.leadingAnchor.constraint(equalTo: urlRow.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            customBtnURLLabel.centerYAnchor.constraint(equalTo: urlRow.centerYAnchor),
+            customBtnURLLabel.trailingAnchor.constraint(lessThanOrEqualTo: customBtnClearURLButton.leadingAnchor, constant: -6),
+            customBtnClearURLButton.trailingAnchor.constraint(equalTo: customBtnPasteURLButton.leadingAnchor, constant: -6),
+            customBtnClearURLButton.centerYAnchor.constraint(equalTo: urlRow.centerYAnchor),
+            customBtnClearURLButton.widthAnchor.constraint(equalToConstant: 24),
+            customBtnPasteURLButton.trailingAnchor.constraint(equalTo: urlRow.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            customBtnPasteURLButton.centerYAnchor.constraint(equalTo: urlRow.centerYAnchor)
+        ])
+        customBtnURLRow = urlRow
+        customBtnCard.addRow(urlRow)
+
+        // Row 4: SF Symbol picker strip (+ paste custom SF Symbol name)
+        let iconScroll = UIScrollView()
+        iconScroll.showsHorizontalScrollIndicator = false
+        iconScroll.delaysContentTouches = false
+        iconScroll.translatesAutoresizingMaskIntoConstraints = false
+        let iconStack = UIStackView()
+        iconStack.axis = .horizontal
+        iconStack.spacing = 6
+        iconStack.translatesAutoresizingMaskIntoConstraints = false
+        iconScroll.addSubview(iconStack)
+        for symbol in CustomSpaceButtonConfig.presetSymbols {
+            let btn = UIButton(type: .system)
+            var cfg = UIButton.Configuration.plain()
+            cfg.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13.5, weight: .medium))
+            cfg.contentInsets = .zero
+            cfg.cornerStyle = .capsule
+            btn.configuration = cfg
+            btn.accessibilityLabel = symbol
+            btn.translatesAutoresizingMaskIntoConstraints = false
+            btn.widthAnchor.constraint(equalToConstant: 30).isActive = true
+            btn.heightAnchor.constraint(equalToConstant: 30).isActive = true
+            btn.addAction(UIAction { [weak self] _ in
+                guard let self else { return }
+                var next = self.currentCustomConfig
+                next.sfSymbol = symbol
+                self.delegate?.settingsDrawerDidUpdateCustomSpaceButton(next)
+            }, for: .touchUpInside)
+            iconStack.addArrangedSubview(btn)
+            customBtnSymbolButtons.append((symbol: symbol, button: btn))
+        }
+        var pasteSymCfg = UIButton.Configuration.plain()
+        pasteSymCfg.image = UIImage(systemName: "plus", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        pasteSymCfg.contentInsets = .zero
+        pasteSymCfg.cornerStyle = .capsule
+        customBtnPasteSymbolButton.configuration = pasteSymCfg
+        customBtnPasteSymbolButton.accessibilityLabel = "Paste SF Symbol name"
+        customBtnPasteSymbolButton.translatesAutoresizingMaskIntoConstraints = false
+        customBtnPasteSymbolButton.widthAnchor.constraint(equalToConstant: 30).isActive = true
+        customBtnPasteSymbolButton.heightAnchor.constraint(equalToConstant: 30).isActive = true
+        customBtnPasteSymbolButton.addAction(UIAction { [weak self] _ in
+            self?.delegate?.settingsDrawerDidRequestPasteCustomSymbol()
+        }, for: .touchUpInside)
+        iconStack.addArrangedSubview(customBtnPasteSymbolButton)
+
+        let iconRow = UIView()
+        iconRow.translatesAutoresizingMaskIntoConstraints = false
+        iconRow.addSubview(iconScroll)
+        NSLayoutConstraint.activate([
+            iconRow.heightAnchor.constraint(equalToConstant: 42),
+            iconScroll.topAnchor.constraint(equalTo: iconRow.topAnchor),
+            iconScroll.bottomAnchor.constraint(equalTo: iconRow.bottomAnchor),
+            iconScroll.leadingAnchor.constraint(equalTo: iconRow.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            iconScroll.trailingAnchor.constraint(equalTo: iconRow.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            iconStack.topAnchor.constraint(equalTo: iconScroll.contentLayoutGuide.topAnchor, constant: 6),
+            iconStack.bottomAnchor.constraint(equalTo: iconScroll.contentLayoutGuide.bottomAnchor, constant: -6),
+            iconStack.leadingAnchor.constraint(equalTo: iconScroll.contentLayoutGuide.leadingAnchor),
+            iconStack.trailingAnchor.constraint(equalTo: iconScroll.contentLayoutGuide.trailingAnchor),
+            iconStack.heightAnchor.constraint(equalToConstant: 30)
+        ])
+        customBtnIconRow = iconRow
+        customBtnCard.addRow(iconRow)
+    }
+
+    private var currentCustomConfig = CustomSpaceButtonConfig()
 
     private func makeShortcutRow(for action: TopBarAction) -> (row: UIView, icon: UIImageView, label: UILabel, control: UISegmentedControl) {
         let row = UIView()
@@ -600,6 +845,8 @@ final class SettingsDrawerView: UIView {
             behaviorHeader.apply(palette: palette)
             behaviorCard.apply(palette: palette)
             styleCard.apply(palette: palette)
+            customBtnHeader.apply(palette: palette)
+            customBtnCard.apply(palette: palette)
             shortcutsHeader.apply(palette: palette)
             shortcutsCard.apply(palette: palette)
             spaceSideHeader.apply(palette: palette)
@@ -616,9 +863,10 @@ final class SettingsDrawerView: UIView {
             numberRowHeightSlider.minimumTrackTintColor = sliderTint
             hapticIntensitySlider.minimumTrackTintColor = sliderTint
 
-            for seg in [sectionTabs, intensityControl, topBarModeControl] {
+            for seg in [sectionTabs, intensityControl, topBarModeControl, customBtnModeControl] {
                 DrawerStyle.apply(to: seg, palette: palette, fontSize: 11.5)
             }
+            DrawerStyle.apply(to: customBtnPlacementControl, palette: palette, fontSize: 11)
             for entry in spaceSideControls {
                 DrawerStyle.apply(to: entry.control, palette: palette, fontSize: 11)
             }
@@ -661,6 +909,47 @@ final class SettingsDrawerView: UIView {
         spaceSideCard.isHidden = barEnabled
         shortcutsCard.alpha = barEnabled ? 1.0 : 0.42
         shortcutsCard.isUserInteractionEnabled = barEnabled
+
+        // Update Custom Button card
+        let customCfg = settings.customSpaceButton
+        currentCustomConfig = customCfg
+        if let pIdx = CustomSpaceButtonPlacement.allCases.firstIndex(of: customCfg.placement) {
+            customBtnPlacementControl.selectedSegmentIndex = pIdx
+        }
+        if let mIdx = CustomSpaceButtonMode.allCases.firstIndex(of: customCfg.mode) {
+            customBtnModeControl.selectedSegmentIndex = mIdx
+        }
+        let customActive = (customCfg.placement != .off)
+        customBtnModeRow?.isHidden = !customActive
+        customBtnActionRow?.isHidden = !customActive || customCfg.mode != .action
+        customBtnURLRow?.isHidden = !customActive || customCfg.mode != .url
+        customBtnIconRow?.isHidden = !customActive
+
+        if customCfg.urlString.isEmpty {
+            customBtnURLLabel.text = "Copy link or shortcuts:// URL"
+            customBtnURLLabel.textColor = palette.tertiaryText
+            customBtnClearURLButton.isHidden = true
+        } else {
+            customBtnURLLabel.text = customCfg.urlString
+            customBtnURLLabel.textColor = palette.primaryText
+            customBtnClearURLButton.isHidden = false
+            customBtnClearURLButton.configuration?.baseForegroundColor = palette.secondaryText
+        }
+        customBtnPasteURLButton.configuration?.background.backgroundColor = palette.accentFill
+        customBtnPasteURLButton.configuration?.baseForegroundColor = palette.accentForeground
+        customBtnPasteSymbolButton.configuration?.background.backgroundColor = palette.iconButtonFill
+        customBtnPasteSymbolButton.configuration?.baseForegroundColor = palette.primaryText
+
+        for entry in customBtnActionButtons {
+            let selected = (entry.action == customCfg.action)
+            entry.button.configuration?.background.backgroundColor = selected ? palette.accentFill : palette.iconButtonFill
+            entry.button.configuration?.baseForegroundColor = selected ? palette.accentForeground : palette.secondaryText
+        }
+        for entry in customBtnSymbolButtons {
+            let selected = (entry.symbol == customCfg.sfSymbol)
+            entry.button.configuration?.background.backgroundColor = selected ? palette.accentFill : palette.iconButtonFill
+            entry.button.configuration?.baseForegroundColor = selected ? palette.accentForeground : palette.secondaryText
+        }
 
         for entry in spaceSideControls {
             if settings.leftSpaceSideKey == entry.action {

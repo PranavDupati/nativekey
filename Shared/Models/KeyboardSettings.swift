@@ -105,6 +105,121 @@ public enum SpaceSideKeyAction: String, Codable, CaseIterable, Identifiable, Sen
     }
 }
 
+public enum CustomSpaceButtonPlacement: String, Codable, CaseIterable, Sendable {
+    case off
+    case left
+    case right
+
+    public var title: String {
+        switch self {
+        case .off: return "Off"
+        case .left: return "L"
+        case .right: return "R"
+        }
+    }
+}
+
+public enum CustomSpaceButtonMode: String, Codable, CaseIterable, Sendable {
+    case action
+    case url
+
+    public var title: String {
+        switch self {
+        case .action: return "Built-in"
+        case .url: return "App / URL"
+        }
+    }
+}
+
+/// Raycast-style configurable button placed beside the spacebar while keeping both `,` and `.` keys.
+public struct CustomSpaceButtonConfig: Codable, Equatable, Sendable {
+    public var placement: CustomSpaceButtonPlacement = .off
+    public var mode: CustomSpaceButtonMode = .action
+    public var action: TopBarAction = .clipboard
+    public var urlString: String = ""
+    public var sfSymbol: String = "command"
+
+    public static let presetSymbols: [String] = [
+        "command", "sparkles", "bolt.fill", "doc.on.clipboard",
+        "magnifyingglass", "star.fill", "paperplane.fill", "wand.and.stars",
+        "safari", "bookmark.fill", "link", "square.grid.2x2"
+    ]
+
+    public static let presetActions: [TopBarAction] = [
+        .clipboard, .emoji, .undo, .redo, .paste, .copy, .settings, .dismiss, .cursorLeft, .cursorRight
+    ]
+
+    private static let blockedSchemes: Set<String> = [
+        "javascript", "data", "file", "ftp", "smb", "blob", "about", "vbscript"
+    ]
+
+    public init(
+        placement: CustomSpaceButtonPlacement = .off,
+        mode: CustomSpaceButtonMode = .action,
+        action: TopBarAction = .clipboard,
+        urlString: String = "",
+        sfSymbol: String = "command"
+    ) {
+        self.placement = placement
+        self.mode = mode
+        self.action = action
+        self.urlString = urlString
+        self.sfSymbol = sfSymbol
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init()
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        placement = (try? values.decodeIfPresent(CustomSpaceButtonPlacement.self, forKey: .placement)) ?? placement
+        mode = (try? values.decodeIfPresent(CustomSpaceButtonMode.self, forKey: .mode)) ?? mode
+        action = (try? values.decodeIfPresent(TopBarAction.self, forKey: .action)) ?? action
+        urlString = (try? values.decodeIfPresent(String.self, forKey: .urlString)) ?? urlString
+        sfSymbol = (try? values.decodeIfPresent(String.self, forKey: .sfSymbol)) ?? sfSymbol
+        self = sanitized()
+    }
+
+    public func sanitized() -> CustomSpaceButtonConfig {
+        var out = self
+        let cleanSymbol = out.sfSymbol.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanSymbol.isEmpty && cleanSymbol.count <= 64 &&
+            cleanSymbol.utf8.allSatisfy({ b in
+                (b >= 0x30 && b <= 0x39) || (b >= 0x41 && b <= 0x5A) || (b >= 0x61 && b <= 0x7A) || b == 0x2E || b == 0x5F
+            }) {
+            out.sfSymbol = cleanSymbol
+        } else {
+            out.sfSymbol = "command"
+        }
+        let trimmedURL = out.urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedURL.isEmpty {
+            out.urlString = ""
+        } else if let valid = Self.validatedLaunchURL(from: trimmedURL) {
+            out.urlString = valid.absoluteString
+        } else {
+            out.urlString = ""
+        }
+        return out
+    }
+
+    /// Strict scheme & control-character validation before storing or opening an external shortcut URL.
+    public static func validatedLaunchURL(from raw: String) -> URL? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.utf8.count <= 512,
+              !trimmed.unicodeScalars.contains(where: { $0.value < 0x21 || $0.value == 0x7F }),
+              let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme.count <= 32,
+              !blockedSchemes.contains(scheme),
+              scheme.utf8.first.map({ ($0 >= 0x61 && $0 <= 0x7A) }) == true,
+              scheme.utf8.allSatisfy({ b in
+                  (b >= 0x61 && b <= 0x7A) || (b >= 0x30 && b <= 0x39) || b == 0x2B || b == 0x2D || b == 0x2E
+              }) else {
+            return nil
+        }
+        let hasDestination = (url.host?.isEmpty == false) || !url.path.isEmpty || (url.query?.isEmpty == false)
+        return hasDestination ? url : nil
+    }
+}
+
 public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var showTopBar: Bool = false
     public var topBarMode: TopBarDisplayMode = .hybrid
@@ -112,6 +227,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var rightPinnedActions: [TopBarAction] = [.undo]
     public var leftSpaceSideKey: SpaceSideKeyAction = .comma
     public var rightSpaceSideKey: SpaceSideKeyAction = .clipboard
+    public var customSpaceButton: CustomSpaceButtonConfig = CustomSpaceButtonConfig()
     public var appearance: KeyboardAppearancePreference = .system
     public var showCommaAndPeriod: Bool = true
     public var showNumberRow: Bool = true
@@ -161,6 +277,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         rightPinnedActions = (try? values.decodeIfPresent([TopBarAction].self, forKey: .rightPinnedActions)) ?? rightPinnedActions
         leftSpaceSideKey = (try? values.decodeIfPresent(SpaceSideKeyAction.self, forKey: .leftSpaceSideKey)) ?? leftSpaceSideKey
         rightSpaceSideKey = (try? values.decodeIfPresent(SpaceSideKeyAction.self, forKey: .rightSpaceSideKey)) ?? rightSpaceSideKey
+        customSpaceButton = (try? values.decodeIfPresent(CustomSpaceButtonConfig.self, forKey: .customSpaceButton)) ?? customSpaceButton
         appearance = (try? values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance)) ?? appearance
         showCommaAndPeriod = (try? values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod)) ?? showCommaAndPeriod
         showNumberRow = (try? values.decodeIfPresent(Bool.self, forKey: .showNumberRow)) ?? showNumberRow
@@ -200,6 +317,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         out.hapticIntensity = clampFinite(out.hapticIntensity, 0.15, 1.0, fallback: 0.55)
         out.sheetCornerRadius = clampFinite(out.sheetCornerRadius, 12.0, 48.0, fallback: 34.0)
         out.maxClipboardItems = min(200, max(5, out.maxClipboardItems))
+        out.customSpaceButton = out.customSpaceButton.sanitized()
         return out
     }
 

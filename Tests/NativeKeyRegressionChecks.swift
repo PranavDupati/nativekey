@@ -69,6 +69,26 @@ struct NativeKeyRegressionChecks {
         precondition(defaultSideSettings.leftSpaceSideKey == .comma && defaultSideSettings.rightSpaceSideKey == .clipboard)
         precondition(defaultSideSettings.showNumberRow == true && defaultSideSettings.numberRowHeightScale == 1.0)
         precondition(defaultSideSettings.keyboardHeightScale == 0.90 && defaultSideSettings.showSymbolFlickHints == false)
+
+        // Custom Raycast-style spacebar button keeps both ',' and '.' and validates URL schemes strictly.
+        let customCfg = CustomSpaceButtonConfig(placement: .right, mode: .url, action: .clipboard,
+                                                urlString: "shortcuts://run-shortcut?name=Test", sfSymbol: "bolt.fill")
+        let customRow = KeyboardLayoutData.rows(
+            for: .letters, shiftState: .lowercase, showCommaAndPeriod: true, showNumberRow: true,
+            leftSpaceAction: .comma, rightSpaceAction: .period, customSpaceButton: customCfg
+        ).last!
+        precondition(customRow.contains { $0.kind == .comma })
+        precondition(customRow.contains { $0.kind == .period })
+        precondition(customRow.contains { $0.kind == .customButton && $0.systemImage == "bolt.fill" })
+        precondition(abs(customRow.reduce(0.0) { $0 + $1.widthWeight } - 9.65) < 0.001)
+        precondition(CustomSpaceButtonConfig.validatedLaunchURL(from: "shortcuts://run-shortcut?name=Hi") != nil)
+        precondition(CustomSpaceButtonConfig.validatedLaunchURL(from: "https://example.com/search") != nil)
+        precondition(CustomSpaceButtonConfig.validatedLaunchURL(from: "javascript:alert(1)") == nil)
+        precondition(CustomSpaceButtonConfig.validatedLaunchURL(from: "file:///etc/passwd") == nil)
+        precondition(CustomSpaceButtonConfig.validatedLaunchURL(from: "data:text/html,<script>") == nil)
+        precondition(CustomSpaceButtonConfig.validatedLaunchURL(from: "https://example.com/\nfoo") == nil)
+        let badSym = CustomSpaceButtonConfig(placement: .left, mode: .action, sfSymbol: "../bad symbol!").sanitized()
+        precondition(badSym.sfSymbol == "command")
         precondition(abs(defaultSideSettings.hapticIntensity - 0.55) < 0.001)
         let lowHaptic = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"hapticIntensity":-5}"#.utf8))
         let highHaptic = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"hapticIntensity":99}"#.utf8))

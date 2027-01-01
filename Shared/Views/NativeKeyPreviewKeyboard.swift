@@ -734,6 +734,13 @@ public struct NativeKeyPreviewKeyboard: View {
         case .shortcut(let action):
             performTopBarAction(action)
 
+        case .customButton:
+            if settings.customSpaceButton.mode == .action {
+                performTopBarAction(settings.customSpaceButton.action)
+            } else {
+                showToast("Custom shortcut tapped")
+            }
+
         case .modeSwitch(let target, _):
             currentPage = target
         }

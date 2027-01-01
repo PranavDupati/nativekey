@@ -276,7 +276,7 @@ final class KeyboardGlassKeyView: UIView {
             case .dismiss:
                 pointSize = 20.5
                 weight = .regular
-            case .shortcut:
+            case .shortcut, .customButton:
                 pointSize = 17.5
                 weight = .regular
             default:
@@ -285,6 +285,7 @@ final class KeyboardGlassKeyView: UIView {
             }
             let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
             iconView.image = UIImage(systemName: systemImage, withConfiguration: config)
+                ?? (spec.kind == .customButton ? UIImage(systemName: "command", withConfiguration: config) : nil)
             iconView.isHidden = false
         } else {
             iconView.image = nil
@@ -545,6 +546,7 @@ final class KeyboardGlassKeyView: UIView {
         case .returnKey: return "Return"
         case .dismiss: return "Dismiss Keyboard"
         case .shortcut(let action): return action.title
+        case .customButton: return "Custom Shortcut"
         }
     }
 }

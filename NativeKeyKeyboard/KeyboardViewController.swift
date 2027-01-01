@@ -353,6 +353,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             newSettings.showTopBar != settings.showTopBar ||
             newSettings.leftSpaceSideKey != settings.leftSpaceSideKey ||
             newSettings.rightSpaceSideKey != settings.rightSpaceSideKey ||
+            newSettings.customSpaceButton != settings.customSpaceButton ||
             newSettings.iPadFloatingMode != settings.iPadFloatingMode
         if newSettings.oneHandedMode != settings.oneHandedMode ||
             newSettings.keyboardHeightScale != settings.keyboardHeightScale ||
@@ -939,6 +940,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             showNumberRow: settings.showNumberRow,
             leftSpaceAction: settings.showTopBar ? .comma : settings.leftSpaceSideKey,
             rightSpaceAction: settings.showTopBar ? .period : settings.rightSpaceSideKey,
+            customSpaceButton: settings.customSpaceButton,
             returnLabel: ret.label,
             returnSystemImage: ret.image
         )
@@ -1413,7 +1415,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     self.presentModeMenu(for: live.initialKey)
                 }
 
-            case .shift, .returnKey, .dismiss, .shortcut:
+            case .shift, .returnKey, .dismiss, .shortcut, .customButton:
                 // Native iOS 27 shows press-down scale only on modifier/action keys.
                 break
             }
@@ -1422,6 +1424,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func commitRollover(_ existing: TouchSession, incomingTouch: UITouch) {
         if case .shortcut = existing.initialKey.spec.kind { return }
+        if case .customButton = existing.initialKey.spec.kind { return }
         guard !existing.committed && existing.mode != .cursorScrub && existing.mode != .modeMenu && existing.initialKey.spec.kind != .dismiss else { return }
         // A pinch takes this one back.
         switch existing.initialKey.spec.kind {
@@ -1879,6 +1882,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         case .shortcut(let action):
             topBarDidTapAction(action)
+
+        case .customButton:
+            handleCustomSpaceButtonTap()
 
         case .modeSwitch(let target, _):
             showPage(target)
@@ -3460,6 +3466,78 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         SharedStore.shared.saveSettings(settings)
         rebuildKeys()
         settingsDrawer.update(settings: settings, isDark: isDarkTheme)
+    }
+
+    func settingsDrawerDidUpdateCustomSpaceButton(_ config: CustomSpaceButtonConfig) {
+        settings.customSpaceButton = config.sanitized()
+        SharedStore.shared.saveSettings(settings)
+        rebuildKeys()
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
+    }
+
+    func settingsDrawerDidRequestPasteCustomURL() {
+        guard hasFullAccess, UIPasteboard.general.hasStrings,
+              let raw = UIPasteboard.general.string,
+              let valid = CustomSpaceButtonConfig.validatedLaunchURL(from: raw) else {
+            triggerHaptic(scale: 0.45)
+            return
+        }
+        var cfg = settings.customSpaceButton
+        cfg.mode = .url
+        cfg.urlString = valid.absoluteString
+        settings.customSpaceButton = cfg.sanitized()
+        SharedStore.shared.saveSettings(settings)
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
+        triggerHaptic(scale: 0.9)
+    }
+
+    func settingsDrawerDidRequestPasteCustomSymbol() {
+        guard hasFullAccess, UIPasteboard.general.hasStrings,
+              let raw = UIPasteboard.general.string else {
+            triggerHaptic(scale: 0.45)
+            return
+        }
+        let candidate = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !candidate.isEmpty, candidate.count <= 64,
+              UIImage(systemName: candidate) != nil else {
+            triggerHaptic(scale: 0.45)
+            return
+        }
+        var cfg = settings.customSpaceButton
+        cfg.sfSymbol = candidate
+        settings.customSpaceButton = cfg.sanitized()
+        SharedStore.shared.saveSettings(settings)
+        rebuildKeys()
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
+        triggerHaptic(scale: 0.9)
+    }
+
+    private func handleCustomSpaceButtonTap() {
+        let cfg = settings.customSpaceButton
+        switch cfg.mode {
+        case .action:
+            topBarDidTapAction(cfg.action)
+        case .url:
+            guard hasFullAccess,
+                  let url = CustomSpaceButtonConfig.validatedLaunchURL(from: cfg.urlString) else {
+                triggerHaptic(scale: 0.45)
+                return
+            }
+            openExternalURL(url)
+        }
+    }
+
+    /// Walks the UIResponder chain to open a strictly validated app/Shortcuts URL from the keyboard extension.
+    private func openExternalURL(_ url: URL) {
+        let selector = NSSelectorFromString("openURL:")
+        var responder: UIResponder? = self
+        while let current = responder {
+            if current.responds(to: selector) {
+                current.perform(selector, with: url)
+                return
+            }
+            responder = current.next
+        }
     }
 
     func settingsDrawerDidClose() {
