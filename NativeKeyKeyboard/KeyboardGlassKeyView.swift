@@ -12,6 +12,7 @@ final class KeyboardGlassKeyView: UIView {
 
     private var isDarkTheme: Bool = true
     private var isActiveModifier: Bool = false
+    private var isAccentOverride: Bool? = nil
     private var hasFlickLabel: Bool = false
     private var flickProgress: CGFloat = 0
     private var flickColor: UIColor = .white
@@ -48,7 +49,8 @@ final class KeyboardGlassKeyView: UIView {
 
         backgroundContainer.isUserInteractionEnabled = false
         backgroundContainer.layer.cornerCurve = .continuous
-        backgroundContainer.layer.cornerRadius = 9.0
+        backgroundContainer.layer.cornerRadius = 11.0
+        backgroundContainer.layer.borderWidth = 0.5
         addSubview(backgroundContainer)
 
         flickLabelView.isUserInteractionEnabled = false
@@ -78,7 +80,7 @@ final class KeyboardGlassKeyView: UIView {
         // Not `frame`: a pressed key is scaled down, and setting its frame would leave it oversized.
         backgroundContainer.bounds = CGRect(origin: .zero, size: bounds.size)
         backgroundContainer.center = CGPoint(x: bounds.midX, y: bounds.midY)
-        let radius: CGFloat = bounds.height > 48 ? 10.0 : 8.5
+        let radius: CGFloat = min(13.0, max(10.0, bounds.height * 0.24))
         backgroundContainer.layer.cornerRadius = radius
         if !isDarkTheme && bounds.width > 0 && bounds.height > 0 {
             layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: radius).cgPath
@@ -144,10 +146,12 @@ final class KeyboardGlassKeyView: UIView {
         flickLabel: String? = nil,
         systemImage: String?,
         isDark: Bool,
-        isActiveModifier: Bool
+        isActiveModifier: Bool,
+        isAccentOverride: Bool? = nil
     ) {
         self.isDarkTheme = isDark
         self.isActiveModifier = isActiveModifier
+        self.isAccentOverride = isAccentOverride
         self.hasFlickLabel = (flickLabel != nil && systemImage == nil)
 
         flickLabelView.text = flickLabel
@@ -162,20 +166,20 @@ final class KeyboardGlassKeyView: UIView {
             let weight: UIImage.SymbolWeight
             switch spec.kind {
             case .backspace:
-                pointSize = 20.5
-                weight = .medium
+                pointSize = 21.0
+                weight = .regular
             case .returnKey:
-                pointSize = 20.5
-                weight = .medium
+                pointSize = 21.0
+                weight = .regular
             case .shift:
-                pointSize = 19.5
-                weight = isActiveModifier ? .semibold : .medium
+                pointSize = 21.0
+                weight = isActiveModifier ? .semibold : .regular
             case .dismiss:
-                pointSize = 20.0
-                weight = .medium
+                pointSize = 20.5
+                weight = .regular
             default:
-                pointSize = 19.5
-                weight = .medium
+                pointSize = 20.5
+                weight = .regular
             }
             let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
             iconView.image = UIImage(systemName: systemImage, withConfiguration: config)
@@ -187,11 +191,11 @@ final class KeyboardGlassKeyView: UIView {
 
         switch spec.kind {
         case .character, .comma, .period:
-            titleLabel.font = .systemFont(ofSize: hasFlickLabel ? 21 : 23, weight: .regular)
+            titleLabel.font = .systemFont(ofSize: hasFlickLabel ? 21 : 24, weight: .regular)
         case .modeSwitch:
-            titleLabel.font = .systemFont(ofSize: 16.5, weight: .medium)
+            titleLabel.font = .systemFont(ofSize: 17.0, weight: .regular)
         case .returnKey:
-            titleLabel.font = .systemFont(ofSize: 16.0, weight: .medium)
+            titleLabel.font = .systemFont(ofSize: 16.5, weight: .regular)
         default:
             titleLabel.font = .systemFont(ofSize: 17, weight: .regular)
         }
@@ -219,8 +223,8 @@ final class KeyboardGlassKeyView: UIView {
             case .shifted: symbolName = "shift.fill"
             case .capsLocked: symbolName = "capslock.fill"
             }
-            let weight: UIImage.SymbolWeight = isActiveModifier ? .semibold : .medium
-            iconView.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 19.5, weight: weight))
+            let weight: UIImage.SymbolWeight = isActiveModifier ? .semibold : .regular
+            iconView.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 21.0, weight: weight))
             updateColors(pressed: false)
         default:
             break
@@ -283,50 +287,62 @@ final class KeyboardGlassKeyView: UIView {
         let normalBg: UIColor
         let pressedBg: UIColor
 
+        let useAccent = isAccentOverride ?? spec.isAccent
+
         if isDarkTheme {
-            if spec.isAccent {
-                // Matches Apple's clean frosted bright-gray Return/Search key without nested glass borders.
-                normalBg = UIColor.white.withAlphaComponent(0.52)
-                pressedBg = UIColor.white.withAlphaComponent(0.70)
-                fgColor = UIColor(white: 0.18, alpha: 0.80)
-            } else if spec.kind == .shift && isActiveModifier {
-                normalBg = UIColor.white.withAlphaComponent(0.28)
-                pressedBg = UIColor.white.withAlphaComponent(0.46)
+            if useAccent {
+                // Exact native iOS 26/27 action key (Go/Search/Send/Done): vivid system blue + pure white glyph.
+                normalBg = UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)
+                pressedBg = UIColor(red: 0.0, green: 0.40, blue: 0.88, alpha: 1.0)
                 fgColor = .white
+                backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.14).cgColor
+            } else if spec.kind == .shift && isActiveModifier {
+                normalBg = UIColor.white.withAlphaComponent(0.36)
+                pressedBg = UIColor.white.withAlphaComponent(0.50)
+                fgColor = .white
+                backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.12).cgColor
             } else if spec.isSecondary {
-                normalBg = UIColor.white.withAlphaComponent(0.18)
-                pressedBg = UIColor.white.withAlphaComponent(0.32)
-                fgColor = UIColor.white.withAlphaComponent(0.95)
+                // Native iOS 26/27 gives Shift, Backspace, and 123 the same frosted luminance as letter keys.
+                normalBg = UIColor.white.withAlphaComponent(0.24)
+                pressedBg = UIColor.white.withAlphaComponent(0.40)
+                fgColor = .white
+                backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
             } else if spec.kind == .space {
                 normalBg = UIColor.white.withAlphaComponent(0.24)
                 pressedBg = UIColor.white.withAlphaComponent(0.38)
-                fgColor = UIColor.white.withAlphaComponent(0.96)
+                fgColor = .white
+                backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
             } else {
                 normalBg = UIColor.white.withAlphaComponent(0.24)
                 pressedBg = UIColor.white.withAlphaComponent(0.42)
-                fgColor = UIColor.white.withAlphaComponent(0.98)
+                fgColor = .white
+                backgroundContainer.layer.borderColor = UIColor.white.withAlphaComponent(0.08).cgColor
             }
-            flickColor = UIColor.white.withAlphaComponent(0.98)
+            flickColor = .white
             restFlickColor = UIColor.white.withAlphaComponent(0.54)
             flickLabelView.textColor = (flickProgress > 0.35) ? flickColor : restFlickColor
             if layer.shadowOpacity != 0.0 { layer.shadowOpacity = 0.0 }
         } else {
-            if spec.isAccent {
-                normalBg = UIColor.systemBlue.withAlphaComponent(0.94)
-                pressedBg = UIColor.systemBlue.withAlphaComponent(0.82)
+            if useAccent {
+                normalBg = UIColor(red: 0.0, green: 0.478, blue: 1.0, alpha: 1.0)
+                pressedBg = UIColor(red: 0.0, green: 0.40, blue: 0.88, alpha: 1.0)
                 fgColor = .white
+                backgroundContainer.layer.borderColor = UIColor.clear.cgColor
             } else if spec.kind == .shift && isActiveModifier {
                 normalBg = .white
                 pressedBg = .white
                 fgColor = .label
+                backgroundContainer.layer.borderColor = UIColor.black.withAlphaComponent(0.04).cgColor
             } else if spec.isSecondary {
                 normalBg = UIColor(white: 0.72, alpha: 0.42)
                 pressedBg = UIColor.white.withAlphaComponent(0.95)
                 fgColor = UIColor(white: 0.08, alpha: 0.92)
+                backgroundContainer.layer.borderColor = UIColor.black.withAlphaComponent(0.04).cgColor
             } else {
                 normalBg = UIColor.white.withAlphaComponent(0.92)
                 pressedBg = UIColor(white: 0.88, alpha: 0.95)
                 fgColor = UIColor(white: 0.06, alpha: 0.96)
+                backgroundContainer.layer.borderColor = UIColor.black.withAlphaComponent(0.04).cgColor
             }
             flickColor = UIColor(white: 0.06, alpha: 0.96)
             restFlickColor = UIColor.black.withAlphaComponent(0.45)

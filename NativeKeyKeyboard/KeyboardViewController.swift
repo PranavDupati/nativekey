@@ -803,7 +803,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     flickLabel: visibleFlickLabel(for: spec),
                     systemImage: spec.systemImage,
                     isDark: dark,
-                    isActiveModifier: isActiveShift
+                    isActiveModifier: isActiveShift,
+                    isAccentOverride: spec.kind == .returnKey ? (returnKeyConfig().label != "Return") : nil
                 )
                 rowView.addSubview(keyView)
                 keyViews.append(keyView)
@@ -822,7 +823,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 flickLabel: visibleFlickLabel(for: keyView.spec),
                 systemImage: keyView.spec.systemImage,
                 isDark: dark,
-                isActiveModifier: keyView.spec.kind == .shift && shiftState != .lowercase
+                isActiveModifier: keyView.spec.kind == .shift && shiftState != .lowercase,
+                isAccentOverride: keyView.spec.kind == .returnKey ? (returnKeyConfig().label != "Return") : nil
             )
             // Shift changes its icon in place, so its spec still holds the icon it was built with.
             if keyView.spec.kind == .shift {
@@ -854,7 +856,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             label: ret.image == nil ? ret.label : "",
             systemImage: ret.image,
             isDark: isDarkTheme,
-            isActiveModifier: false
+            isActiveModifier: false,
+            isAccentOverride: ret.label != "Return"
         )
     }
 
