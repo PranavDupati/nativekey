@@ -17,6 +17,20 @@ final class KeyboardGlassKeyView: UIView {
     private var flickColor: UIColor = .white
     private var restFlickColor: UIColor = .white
     private var flickResetGeneration: Int = 0
+    private var normalBgColor: UIColor = .clear
+    private var pressedBgColor: UIColor = .clear
+    private var isPressedState: Bool = false
+    private var isReleaseAnimating: Bool = false
+    private static let pressedTransform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+    private static let releaseAnimKey = "rk"
+    private static let releaseScaleAnimation: CABasicAnimation = {
+        let anim = CABasicAnimation(keyPath: "transform.scale")
+        anim.fromValue = 0.96
+        anim.toValue = 1.0
+        anim.duration = 0.065
+        anim.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        return anim
+    }()
 
     init(spec: KeySpec) {
         self.spec = spec
@@ -233,84 +247,86 @@ final class KeyboardGlassKeyView: UIView {
     }
 
     func setPressed(_ pressed: Bool) {
-        updateColors(pressed: pressed)
+        guard pressed != isPressedState else { return }
+        isPressedState = pressed
+        backgroundContainer.backgroundColor = pressed ? pressedBgColor : normalBgColor
         if pressed {
-            // Instant touch-down feedback with zero animation queue buildup at 60+ WPM.
-            backgroundContainer.layer.removeAllAnimations()
-            backgroundContainer.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
-        } else {
-            UIView.animate(withDuration: 0.065, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
-                self.backgroundContainer.transform = .identity
+            if isReleaseAnimating {
+                backgroundContainer.layer.removeAnimation(forKey: Self.releaseAnimKey)
+                isReleaseAnimating = false
             }
+            backgroundContainer.transform = Self.pressedTransform
+        } else {
+            backgroundContainer.transform = .identity
+            // Lightweight CABasicAnimation avoids UIView.animate's per-tap closure & transaction overhead.
+            backgroundContainer.layer.add(Self.releaseScaleAnimation, forKey: Self.releaseAnimKey)
+            isReleaseAnimating = true
         }
     }
 
     private func updateColors(pressed: Bool) {
         let fgColor: UIColor
-        let bgColor: UIColor
+        let normalBg: UIColor
+        let pressedBg: UIColor
 
         if isDarkTheme {
             if spec.isAccent {
                 // Matches Apple's clean frosted bright-gray Return/Search key without nested glass borders.
-                bgColor = pressed
-                    ? UIColor.white.withAlphaComponent(0.70)
-                    : UIColor.white.withAlphaComponent(0.52)
+                normalBg = UIColor.white.withAlphaComponent(0.52)
+                pressedBg = UIColor.white.withAlphaComponent(0.70)
                 fgColor = UIColor(white: 0.18, alpha: 0.80)
             } else if spec.kind == .shift && isActiveModifier {
-                bgColor = pressed
-                    ? UIColor.white.withAlphaComponent(0.46)
-                    : UIColor.white.withAlphaComponent(0.28)
+                normalBg = UIColor.white.withAlphaComponent(0.28)
+                pressedBg = UIColor.white.withAlphaComponent(0.46)
                 fgColor = .white
             } else if spec.isSecondary {
-                bgColor = pressed
-                    ? UIColor.white.withAlphaComponent(0.32)
-                    : UIColor.white.withAlphaComponent(0.18)
+                normalBg = UIColor.white.withAlphaComponent(0.18)
+                pressedBg = UIColor.white.withAlphaComponent(0.32)
                 fgColor = UIColor.white.withAlphaComponent(0.95)
             } else if spec.kind == .space {
-                bgColor = pressed
-                    ? UIColor.white.withAlphaComponent(0.38)
-                    : UIColor.white.withAlphaComponent(0.24)
+                normalBg = UIColor.white.withAlphaComponent(0.24)
+                pressedBg = UIColor.white.withAlphaComponent(0.38)
                 fgColor = UIColor.white.withAlphaComponent(0.96)
             } else {
-                bgColor = pressed
-                    ? UIColor.white.withAlphaComponent(0.42)
-                    : UIColor.white.withAlphaComponent(0.24)
+                normalBg = UIColor.white.withAlphaComponent(0.24)
+                pressedBg = UIColor.white.withAlphaComponent(0.42)
                 fgColor = UIColor.white.withAlphaComponent(0.98)
             }
             flickColor = UIColor.white.withAlphaComponent(0.98)
             restFlickColor = UIColor.white.withAlphaComponent(0.54)
             flickLabelView.textColor = (flickProgress > 0.35) ? flickColor : restFlickColor
-            layer.shadowOpacity = 0.0
+            if layer.shadowOpacity != 0.0 { layer.shadowOpacity = 0.0 }
         } else {
             if spec.isAccent {
-                bgColor = pressed
-                    ? UIColor.systemBlue.withAlphaComponent(0.82)
-                    : UIColor.systemBlue.withAlphaComponent(0.94)
+                normalBg = UIColor.systemBlue.withAlphaComponent(0.94)
+                pressedBg = UIColor.systemBlue.withAlphaComponent(0.82)
                 fgColor = .white
             } else if spec.kind == .shift && isActiveModifier {
-                bgColor = .white
+                normalBg = .white
+                pressedBg = .white
                 fgColor = .label
             } else if spec.isSecondary {
-                bgColor = pressed
-                    ? UIColor.white.withAlphaComponent(0.95)
-                    : UIColor(white: 0.72, alpha: 0.42)
+                normalBg = UIColor(white: 0.72, alpha: 0.42)
+                pressedBg = UIColor.white.withAlphaComponent(0.95)
                 fgColor = UIColor(white: 0.08, alpha: 0.92)
             } else {
-                bgColor = pressed
-                    ? UIColor(white: 0.88, alpha: 0.95)
-                    : UIColor.white.withAlphaComponent(0.92)
+                normalBg = UIColor.white.withAlphaComponent(0.92)
+                pressedBg = UIColor(white: 0.88, alpha: 0.95)
                 fgColor = UIColor(white: 0.06, alpha: 0.96)
             }
             flickColor = UIColor(white: 0.06, alpha: 0.96)
             restFlickColor = UIColor.black.withAlphaComponent(0.45)
             flickLabelView.textColor = (flickProgress > 0.35) ? flickColor : restFlickColor
-            layer.shadowOpacity = 0.14
+            if layer.shadowOpacity != 0.14 { layer.shadowOpacity = 0.14 }
             layer.shadowColor = UIColor.black.cgColor
             layer.shadowOffset = CGSize(width: 0, height: 1)
             layer.shadowRadius = 0.5
         }
 
-        backgroundContainer.backgroundColor = bgColor
+        normalBgColor = normalBg
+        pressedBgColor = pressedBg
+        isPressedState = pressed
+        backgroundContainer.backgroundColor = pressed ? pressedBg : normalBg
         titleLabel.textColor = fgColor
         iconView.tintColor = fgColor
     }

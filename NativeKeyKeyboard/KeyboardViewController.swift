@@ -213,6 +213,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let keyCalloutView = UIView()
     private let keyCalloutLabel = UILabel()
     private let keyCalloutSubLabel = UILabel()
+    private var cachedCalloutSize: CGSize = .zero
+    private var cachedCalloutHasHint: Bool = false
+    private var cachedCalloutCompactFont: Bool? = nil
+    private let calloutFontRegular = UIFont.systemFont(ofSize: 32, weight: .regular)
+    private let calloutFontCompact = UIFont.systemFont(ofSize: 28, weight: .regular)
     private var alternatePopupView: UIView?
     private var alternateLabels: [UILabel] = []
     private var highlightedAlternate: Int?
@@ -1072,31 +1077,26 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if backspaceScrubState != nil,
            !activeSessions.values.contains(where: { !$0.committed && $0.mode == .backspaceScrub && isSlippedTap($0, at: $0.lastPoint) }) { return }
 
-        // A Set has no order, so two thumbs landing in one event are sorted by their own time.
-        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+        // Zero-allocation fast path when a single touch arrives (99% of keystrokes).
+        let orderedTouches: [UITouch]?
+        let touchCount = touches.count
+        if touchCount == 1 {
+            orderedTouches = nil
+        } else {
+            orderedTouches = touches.sorted(by: { $0.timestamp < $1.timestamp })
+        }
+
+        for idx in 0..<touchCount {
+            let touch = orderedTouches?[idx] ?? touches.first!
             // Two-thumb rollover: whatever the earlier fingers mean is typed BEFORE the new key,
             // so fast overlapping taps, flicks, swipes and deletes never reorder.
-            for existing in activeSessions.values.sorted(by: { $0.startTime < $1.startTime })
-            where !existing.committed && existing.mode != .cursorScrub && existing.initialKey.spec.kind != .dismiss {
-                // A pinch takes this one back.
-                switch existing.initialKey.spec.kind {
-                case .character, .comma, .period, .space:
-                    lastRollover = (existing.mode == .pending ? existing : nil, nil)
-                case .backspace where isRegularPad && !existing.backspaceRepeatFired:
-                    lastRollover = (existing, textDocumentProxy.documentContextBeforeInput?.last.map(String.init))
-                default:
-                    lastRollover = (nil, nil)
+            let pendingCount = activeSessions.count
+            if pendingCount == 1, let existing = activeSessions.values.first {
+                commitRollover(existing, incomingTouch: touch)
+            } else if pendingCount > 1 {
+                for existing in activeSessions.values.sorted(by: { $0.startTime < $1.startTime }) {
+                    commitRollover(existing, incomingTouch: touch)
                 }
-                if existing.initialKey.spec.kind == .shift, shiftState == .shifted,
-                   case .character? = nearestKey(to: touch.location(in: keysSurface))?.spec.kind {
-                    // Shift + letter at an automatic capital keeps Shift on instead of toggling it off.
-                    existing.committed = true
-                    isShiftManual = true
-                } else {
-                    finish(existing, at: existing.lastPoint)
-                }
-                // Keep suggestion work off the touch-down path.
-                scheduleDeferredRefresh()
             }
 
             let point = touch.location(in: keysSurface)
@@ -1144,6 +1144,29 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 break
             }
         }
+    }
+
+    private func commitRollover(_ existing: TouchSession, incomingTouch: UITouch) {
+        guard !existing.committed && existing.mode != .cursorScrub && existing.initialKey.spec.kind != .dismiss else { return }
+        // A pinch takes this one back.
+        switch existing.initialKey.spec.kind {
+        case .character, .comma, .period, .space:
+            lastRollover = (existing.mode == .pending ? existing : nil, nil)
+        case .backspace where isRegularPad && !existing.backspaceRepeatFired:
+            lastRollover = (existing, textDocumentProxy.documentContextBeforeInput?.last.map(String.init))
+        default:
+            lastRollover = (nil, nil)
+        }
+        if existing.initialKey.spec.kind == .shift, shiftState == .shifted,
+           case .character? = nearestKey(to: incomingTouch.location(in: keysSurface))?.spec.kind {
+            // Shift + letter at an automatic capital keeps Shift on instead of toggling it off.
+            existing.committed = true
+            isShiftManual = true
+        } else {
+            finish(existing, at: existing.lastPoint)
+        }
+        // Keep suggestion work off the touch-down path.
+        scheduleDeferredRefresh()
     }
 
     private func surfaceTouchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -1318,7 +1341,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func surfaceTouchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+        let touchCount = touches.count
+        let orderedTouches = touchCount == 1 ? nil : touches.sorted(by: { $0.timestamp < $1.timestamp })
+        for idx in 0..<touchCount {
+            let touch = orderedTouches?[idx] ?? touches.first!
             guard let session = activeSessions.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
             if !session.committed {
                 finish(session, at: touch.location(in: keysSurface))
@@ -2261,23 +2287,40 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let clampedY = max(2, rawY)
         let clampedX = max(4, min(view.bounds.width - calloutWidth - 4, rect.midX - calloutWidth / 2))
 
-        keyCalloutView.frame = CGRect(x: clampedX, y: clampedY, width: calloutWidth, height: calloutHeight)
-        let cornerR: CGFloat = min(16, calloutHeight * 0.28)
-        keyCalloutView.layer.cornerRadius = cornerR
-        keyCalloutView.layer.shadowPath = UIBezierPath(roundedRect: keyCalloutView.bounds, cornerRadius: cornerR).cgPath
+        let size = CGSize(width: calloutWidth, height: calloutHeight)
+        let showHint = (showFlickHint != nil && calloutHeight >= 46)
+        let useCompactFont = calloutHeight < 50
 
-        if let hint = showFlickHint, calloutHeight >= 46 {
-            keyCalloutLabel.frame = CGRect(x: 0, y: 2, width: calloutWidth, height: calloutHeight - 15)
-            keyCalloutSubLabel.frame = CGRect(x: 0, y: calloutHeight - 16, width: calloutWidth, height: 13)
-            keyCalloutSubLabel.text = "↓ \(hint)"
-            keyCalloutSubLabel.isHidden = false
-        } else {
-            keyCalloutLabel.frame = keyCalloutView.bounds
-            keyCalloutSubLabel.isHidden = true
+        keyCalloutView.frame = CGRect(x: clampedX, y: clampedY, width: calloutWidth, height: calloutHeight)
+
+        // Reuse cached shadowPath, cornerRadius, subview frames & UIFont across same-size taps.
+        if size != cachedCalloutSize {
+            cachedCalloutSize = size
+            let cornerR: CGFloat = min(16, calloutHeight * 0.28)
+            keyCalloutView.layer.cornerRadius = cornerR
+            keyCalloutView.layer.shadowPath = UIBezierPath(roundedRect: CGRect(origin: .zero, size: size), cornerRadius: cornerR).cgPath
+            cachedCalloutHasHint = !showHint // force label frame update below
         }
-        keyCalloutLabel.font = .systemFont(ofSize: calloutHeight < 50 ? 28 : 32, weight: .regular)
+        if showHint != cachedCalloutHasHint {
+            cachedCalloutHasHint = showHint
+            if showHint {
+                keyCalloutLabel.frame = CGRect(x: 0, y: 2, width: calloutWidth, height: calloutHeight - 15)
+                keyCalloutSubLabel.frame = CGRect(x: 0, y: calloutHeight - 16, width: calloutWidth, height: 13)
+                keyCalloutSubLabel.isHidden = false
+            } else {
+                keyCalloutLabel.frame = CGRect(origin: .zero, size: size)
+                keyCalloutSubLabel.isHidden = true
+            }
+        }
+        if useCompactFont != cachedCalloutCompactFont {
+            cachedCalloutCompactFont = useCompactFont
+            keyCalloutLabel.font = useCompactFont ? calloutFontCompact : calloutFontRegular
+        }
+        if showHint, let hint = showFlickHint {
+            keyCalloutSubLabel.text = "↓ \(hint)"
+        }
         keyCalloutLabel.text = text
-        keyCalloutView.isHidden = false
+        if keyCalloutView.isHidden { keyCalloutView.isHidden = false }
     }
 
     private func hideCallout() {
