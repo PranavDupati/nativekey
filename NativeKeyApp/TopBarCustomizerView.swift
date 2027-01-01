@@ -28,7 +28,7 @@ struct TopBarCustomizerView: View {
                     Text("Top Bar Style")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("Applies to the Try preview only. Hold the top bar or 123 inside nativekey for live changes.")
+                        Text("Hold the top bar or 123 inside nativekey for live changes.")
                     }
                 }
 

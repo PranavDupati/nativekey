@@ -31,7 +31,7 @@ struct TypingSettingsView: View {
                     Text("Autocorrect Intensity")
                 } footer: {
                     if !SharedStore.shared.isUsingAppGroup {
-                        Text("Applies to the Try preview only. Hold the top bar or 123 inside nativekey for live changes.")
+                        Text("Hold the top bar or 123 inside nativekey for live changes.")
                     } else {
                         Text("Offline SymSpell 25k. Tap Backspace right after a correction to revert.")
                     }

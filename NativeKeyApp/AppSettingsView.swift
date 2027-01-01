@@ -18,9 +18,9 @@ struct AppSettingsView: View {
                                 .foregroundStyle(.secondary)
                                 .padding(.top, 2)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Preview Controls Only")
+                                Text("App-Only Storage")
                                     .font(.subheadline.weight(.medium))
-                                Text("Changes below apply to the Try tab preview on this build. Hold the top bar or 123 inside nativekey for live settings.")
+                                Text("This build stores app and keyboard settings separately. Hold the top bar or 123 inside nativekey for live changes.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
