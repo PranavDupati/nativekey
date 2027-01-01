@@ -17,7 +17,7 @@ struct LiveTestView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     VStack(alignment: .trailing, spacing: 8) {
-                        TextField("Tap here, then switch with 🌐", text: $realInputText, axis: .vertical)
+                        TextField("Tap here to try the keyboard.", text: $realInputText, axis: .vertical)
                             .textFieldStyle(.plain)
                             .lineLimit(4...8)
                             .focused($isRealFieldFocused)
