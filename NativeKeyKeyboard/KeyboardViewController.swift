@@ -1917,15 +1917,33 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func performBackspace() {
-        let pre = readEditSnapshot()
-        if let historyContext, historyContext != pre.context { resetEditingState() }
-        if let auto = lastAutocorrect, historyContext != nil, historyTracker.canUndo,
-           pre.before?.hasSuffix(auto.corrected + auto.trailing) == true {
-            // One Backspace may only be after the space, so just the quoted suggestion teaches a word for good.
-            if auto.original.count > 1 { AutocorrectEngine.shared.ignoreForSession(auto.original) }
-            replayHistory(undo: true)
-            return
+        let pre = readEditSnapshot(updateShadow: false)
+        if let auto = lastAutocorrect,
+           let docID = historyContext?.document ?? shadowDocumentID,
+           !cachedHasSelection,
+           safeDocumentID(of: textDocumentProxy) == docID {
+            let removeText = auto.corrected + auto.trailing
+            let hostMatches = (pre.before?.hasSuffix(removeText) == true)
+            let shadowMatches = (isOwnEditRecent && shadowDocumentID == docID && shadowBefore.hasSuffix(removeText))
+            if hostMatches || shadowMatches {
+                // One Backspace reverts autocorrect even when the host app hasn't flushed
+                // `documentContextBeforeInput` yet, and ignores the word for this session.
+                let baseBefore = hostMatches ? (pre.before ?? shadowBefore) : shadowBefore
+                if auto.original.count > 1 { AutocorrectEngine.shared.ignoreForSession(auto.original) }
+                if historyTracker.canUndo { _ = historyTracker.popEdit(undo: true) }
+                clearPendingEdits()
+                lastLocalMutationTime = CACurrentMediaTime()
+                for _ in removeText { textDocumentProxy.deleteBackward() }
+                if !auto.original.isEmpty { textDocumentProxy.insertText(auto.original) }
+                expect(String(baseBefore.dropLast(removeText.count)) + auto.original, in: docID)
+                scheduleDeferredRefresh()
+                return
+            }
         }
+        if let docID = pre.context?.document {
+            syncShadowBefore(pre.before, document: docID)
+        }
+        if let historyContext, historyContext != pre.context { resetEditingState() }
         clearPendingEdits()
         lastLocalMutationTime = CACurrentMediaTime()
         textDocumentProxy.deleteBackward()
