@@ -66,6 +66,10 @@ struct NativeKeyRegressionChecks {
         precondition(customRows[4].reduce(0.0) { $0 + $1.widthWeight } == 9.65)
         let defaultSideSettings = try JSONDecoder().decode(KeyboardSettings.self, from: Data("{}".utf8))
         precondition(defaultSideSettings.leftSpaceSideKey == .comma && defaultSideSettings.rightSpaceSideKey == .period)
+        precondition(abs(defaultSideSettings.hapticIntensity - 0.55) < 0.001)
+        let lowHaptic = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"hapticIntensity":-5}"#.utf8))
+        let highHaptic = try JSONDecoder().decode(KeyboardSettings.self, from: Data(#"{"hapticIntensity":99}"#.utf8))
+        precondition(lowHaptic.hapticIntensity == 0.15 && highHaptic.hapticIntensity == 1.0)
 
         // Verify 150k Bigram language model + ContextAutocorrectEngine + NeuralSwipeEngine load & decode accurately.
         let bgm = BigramLanguageModel.shared

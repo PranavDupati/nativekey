@@ -120,6 +120,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var oneHandedMode: OneHandedMode = .center
     public var iPadFloatingMode: Bool = false
     public var enableHaptics: Bool = true
+    public var hapticIntensity: Double = 0.55
     public var enableKeyPopups: Bool = true
     public var enableKeyFlicks: Bool = true
     public var showSymbolFlickHints: Bool = true
@@ -170,6 +171,8 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         oneHandedMode = (try? values.decodeIfPresent(OneHandedMode.self, forKey: .oneHandedMode)) ?? oneHandedMode
         iPadFloatingMode = (try? values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode)) ?? iPadFloatingMode
         enableHaptics = (try? values.decodeIfPresent(Bool.self, forKey: .enableHaptics)) ?? enableHaptics
+        let rawHaptic = (try? values.decodeIfPresent(Double.self, forKey: .hapticIntensity)) ?? hapticIntensity
+        hapticIntensity = min(max(rawHaptic, 0.15), 1.0)
         enableKeyPopups = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups)) ?? enableKeyPopups
         enableKeyFlicks = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyFlicks)) ?? enableKeyFlicks
         showSymbolFlickHints = (try? values.decodeIfPresent(Bool.self, forKey: .showSymbolFlickHints)) ?? showSymbolFlickHints

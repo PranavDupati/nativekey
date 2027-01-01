@@ -15,11 +15,11 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleDoubleSpacePeriod(_ enabled: Bool)
     func settingsDrawerDidToggleKeyPopups(_ enabled: Bool)
     func settingsDrawerDidToggleHaptics(_ enabled: Bool)
+    func settingsDrawerDidChangeHapticIntensity(_ intensity: Double, persist: Bool)
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool)
     func settingsDrawerDidToggleNumberRow(_ enabled: Bool)
     func settingsDrawerDidChangeNumberRowHeightScale(_ scale: Double, persist: Bool)
     func settingsDrawerDidChangeKeyboardHeightScale(_ scale: Double, persist: Bool)
-    func settingsDrawerDidChangeOneHandedMode(_ mode: OneHandedMode)
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool)
     func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool)
     func settingsDrawerDidToggleShowTopBar(_ enabled: Bool)
@@ -53,20 +53,13 @@ final class SettingsDrawerView: UIView {
     private let intensityControl = UISegmentedControl(items: AutocorrectIntensity.allCases.map(\.title))
     private let behaviorHeader = DrawerSectionHeader(title: "Typing & Feel")
     private let behaviorCard = DrawerGroupedCard()
-    private let oneHandedControl: UISegmentedControl = {
-        let items: [Any] = OneHandedMode.allCases.map { mode in
-            if let img = UIImage(systemName: mode.systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)) {
-                img.accessibilityLabel = mode.title
-                return img
-            }
-            return mode.title
-        }
-        return UISegmentedControl(items: items)
-    }()
     private let autoCapSwitch = UISwitch()
     private let doubleSpaceSwitch = UISwitch()
     private let keyPopupSwitch = UISwitch()
     private let hapticsSwitch = UISwitch()
+    private let hapticIntensitySlider = UISlider()
+    private let hapticIntensityValueLabel = UILabel()
+    private var hapticIntensityRow: UIView?
     private let keyFlicksSwitch = UISwitch()
     private let symbolHintsSwitch = UISwitch()
     private let numberRowSwitch = UISwitch()
@@ -201,34 +194,6 @@ final class SettingsDrawerView: UIView {
         autocorrectCard.addRow(intensityContainer)
 
         // Typing & Feel grouped card (single inset group with crisp hairlines)
-        let oneHandedRow = UIView()
-        oneHandedRow.translatesAutoresizingMaskIntoConstraints = false
-        let oneHandedLabel = UILabel()
-        oneHandedLabel.text = "One-Handed"
-        oneHandedLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        oneHandedLabel.translatesAutoresizingMaskIntoConstraints = false
-        oneHandedRow.addSubview(oneHandedLabel)
-        primaryLabels.append(oneHandedLabel)
-
-        oneHandedControl.translatesAutoresizingMaskIntoConstraints = false
-        oneHandedControl.addAction(UIAction { [weak self] _ in
-            guard let self else { return }
-            let all = OneHandedMode.allCases
-            let idx = max(0, min(all.count - 1, self.oneHandedControl.selectedSegmentIndex))
-            self.delegate?.settingsDrawerDidChangeOneHandedMode(all[idx])
-        }, for: .valueChanged)
-        oneHandedRow.addSubview(oneHandedControl)
-        NSLayoutConstraint.activate([
-            oneHandedRow.heightAnchor.constraint(equalToConstant: DrawerMetrics.rowHeight),
-            oneHandedLabel.leadingAnchor.constraint(equalTo: oneHandedRow.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
-            oneHandedLabel.centerYAnchor.constraint(equalTo: oneHandedRow.centerYAnchor),
-            oneHandedControl.trailingAnchor.constraint(equalTo: oneHandedRow.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
-            oneHandedControl.centerYAnchor.constraint(equalTo: oneHandedRow.centerYAnchor),
-            oneHandedControl.widthAnchor.constraint(equalToConstant: 144),
-            oneHandedControl.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight)
-        ])
-        behaviorCard.addRow(oneHandedRow)
-
         let kbHeightBuilt = makeSliderRow(
             title: "Keyboard Height",
             slider: keyboardHeightSlider,
@@ -241,6 +206,19 @@ final class SettingsDrawerView: UIView {
         }
         primaryLabels.append(kbHeightBuilt.label)
         behaviorCard.addRow(kbHeightBuilt.row)
+
+        let hapticIntensityBuilt = makeSliderRow(
+            title: "Haptic Intensity",
+            slider: hapticIntensitySlider,
+            valueLabel: hapticIntensityValueLabel,
+            min: 0.15,
+            max: 1.00,
+            snapToOne: false
+        ) { [weak self] value, persist in
+            self?.delegate?.settingsDrawerDidChangeHapticIntensity(Double(value), persist: persist)
+        }
+        primaryLabels.append(hapticIntensityBuilt.label)
+        hapticIntensityRow = hapticIntensityBuilt.row
 
         let numHeightBuilt = makeSliderRow(
             title: "Number Row Height",
@@ -293,6 +271,9 @@ final class SettingsDrawerView: UIView {
             let built = DrawerStyle.makeToggleRow(title: title, toggle: toggle, onChange: handler)
             primaryLabels.append(built.label)
             behaviorCard.addRow(built.row)
+            if title == "Haptic Feedback", let hapticRow = hapticIntensityRow {
+                behaviorCard.addRow(hapticRow)
+            }
             if title == "Number Row", let numHeightRow = numberRowHeightRow {
                 behaviorCard.addRow(numHeightRow)
             }
@@ -556,8 +537,11 @@ final class SettingsDrawerView: UIView {
         }
         keyboardHeightValueLabel.textColor = palette.secondaryText
         numberRowHeightValueLabel.textColor = palette.secondaryText
-        keyboardHeightSlider.minimumTrackTintColor = palette.isDark ? UIColor.white.withAlphaComponent(0.75) : .systemBlue
-        numberRowHeightSlider.minimumTrackTintColor = palette.isDark ? UIColor.white.withAlphaComponent(0.75) : .systemBlue
+        hapticIntensityValueLabel.textColor = palette.secondaryText
+        let sliderTint = palette.isDark ? UIColor.white.withAlphaComponent(0.75) : .systemBlue
+        keyboardHeightSlider.minimumTrackTintColor = sliderTint
+        numberRowHeightSlider.minimumTrackTintColor = sliderTint
+        hapticIntensitySlider.minimumTrackTintColor = sliderTint
 
         keyboardHeightSlider.value = Float(settings.keyboardHeightScale)
         keyboardHeightValueLabel.text = "\(Int(round(settings.keyboardHeightScale * 100)))%"
@@ -565,12 +549,13 @@ final class SettingsDrawerView: UIView {
         numberRowHeightValueLabel.text = "\(Int(round(settings.numberRowHeightScale * 100)))%"
         numberRowHeightRow?.alpha = settings.showNumberRow ? 1.0 : 0.42
         numberRowHeightRow?.isUserInteractionEnabled = settings.showNumberRow
+        hapticIntensitySlider.value = Float(settings.hapticIntensity)
+        hapticIntensityValueLabel.text = "\(Int(round(settings.hapticIntensity * 100)))%"
+        hapticIntensityRow?.alpha = settings.enableHaptics ? 1.0 : 0.42
+        hapticIntensityRow?.isUserInteractionEnabled = settings.enableHaptics
 
-        for seg in [sectionTabs, intensityControl, topBarModeControl, oneHandedControl] {
+        for seg in [sectionTabs, intensityControl, topBarModeControl] {
             DrawerStyle.apply(to: seg, palette: palette, fontSize: 11.5)
-        }
-        if let ohIdx = OneHandedMode.allCases.firstIndex(of: settings.oneHandedMode) {
-            oneHandedControl.selectedSegmentIndex = ohIdx
         }
 
         let intensity = settings.effectiveAutocorrectIntensity

@@ -1,9 +1,17 @@
 import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
 
 struct LiveTestView: View {
     @EnvironmentObject private var viewModel: AppViewModel
     @State private var realInputText = ""
+    @State private var lastHapticStep: Int = -1
     @FocusState private var isRealFieldFocused: Bool
+
+    #if canImport(UIKit)
+    private let hapticGenerator = UIImpactFeedbackGenerator(style: .light)
+    #endif
 
     private let quickPrompts = [
         "Pull down Q → 1",
@@ -58,6 +66,44 @@ struct LiveTestView: View {
                                 )
                         }
                     }
+
+                    // Interactive haptic intensity demo card
+                    VStack(alignment: .leading, spacing: 10) {
+                        HStack {
+                            Text("Haptic Feel")
+                                .font(.subheadline.weight(.semibold))
+                            Spacer()
+                            Text("\(Int(round(viewModel.settings.hapticIntensity * 100)))%")
+                                .font(.caption.monospacedDigit().weight(.medium))
+                                .foregroundStyle(.secondary)
+                        }
+
+                        Slider(value: $viewModel.settings.hapticIntensity, in: 0.15...1.0)
+                            .onChange(of: viewModel.settings.hapticIntensity) { _, newValue in
+                                let step = Int(round(newValue * 20))
+                                if step != lastHapticStep {
+                                    lastHapticStep = step
+                                    playDemoHaptic(newValue)
+                                }
+                            }
+
+                        Button {
+                            playDemoHaptic(viewModel.settings.hapticIntensity)
+                        } label: {
+                            Label("Test Tap", systemImage: "hand.tap")
+                                .font(.subheadline.weight(.medium))
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 8)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .buttonBorderShape(.capsule)
+                    }
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(Color(.secondarySystemGroupedBackground))
+                    )
+                    .padding(.top, 4)
                 }
                 .padding()
             }
@@ -65,6 +111,9 @@ struct LiveTestView: View {
             .background(Color(.systemGroupedBackground))
             .navigationTitle("Try")
             .onAppear {
+                #if canImport(UIKit)
+                hapticGenerator.prepare()
+                #endif
                 if viewModel.preferLiveKeyboardTest {
                     viewModel.preferLiveKeyboardTest = false
                     isRealFieldFocused = true
@@ -77,5 +126,11 @@ struct LiveTestView: View {
                 }
             }
         }
+    }
+
+    private func playDemoHaptic(_ intensity: Double) {
+        #if canImport(UIKit)
+        hapticGenerator.impactOccurred(intensity: CGFloat(min(1.0, max(0.15, intensity))))
+        #endif
     }
 }

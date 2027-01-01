@@ -243,6 +243,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var backspaceTask: Task<Void, Never>?
     private var backspaceOwner: ObjectIdentifier?
 
+    private func triggerHaptic(scale: CGFloat = 1.0) {
+        guard settings.enableHaptics else { return }
+        let intensity = min(1.0, max(0.08, CGFloat(settings.hapticIntensity) * scale))
+        impactGenerator.impactOccurred(intensity: intensity)
+    }
+
+    private func settingsDrawerHaptic() {
+        guard settings.enableHaptics else { return }
+        impactGenerator.impactOccurred(intensity: CGFloat(min(1.0, max(0.15, settings.hapticIntensity))))
+    }
+
+    private var lastHapticSliderStep: Int = -1
+
     private let impactGenerator = UIImpactFeedbackGenerator(style: .light)
 
     // MARK: - Lifecycle
@@ -1226,9 +1239,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             activeSessions[session.id] = session
             key.setPressed(true)
 
-            if settings.enableHaptics {
-                impactGenerator.impactOccurred(intensity: 0.50)
-            }
+            triggerHaptic(scale: 1.0)
 
             switch key.spec.kind {
             case .backspace:
@@ -1314,9 +1325,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     let offset = Int(delta / step)
                     moveCursor(by: offset)
                     session.lastScrubX += CGFloat(offset) * step
-                    if settings.enableHaptics {
-                        impactGenerator.impactOccurred(intensity: 0.30)
-                    }
+                    triggerHaptic(scale: 0.60)
                 }
                 continue
             }
@@ -1422,9 +1431,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     session.initialKey.setFlickProgress(progress)
                     if dy > 22 && !session.flickTriggered {
                         session.flickTriggered = true
-                        if settings.enableHaptics {
-                            impactGenerator.impactOccurred(intensity: 0.65)
-                        }
+                        triggerHaptic(scale: 1.20)
                     }
                     continue
                 }
@@ -2239,9 +2246,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         backspaceScrubBar.isHidden = false
         backspaceScrubBar.layoutIfNeeded()
         keysSurface.bringSubviewToFront(backspaceScrubBar)
-        if settings.enableHaptics {
-            impactGenerator.impactOccurred(intensity: 0.45)
-        }
+        triggerHaptic(scale: 0.85)
 
         deletePreviewView.isHidden = false
         sheetContainer.bringSubviewToFront(deletePreviewView)
@@ -2269,9 +2274,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             state.selectedStopIndex = newIndex
             state.didSelect = true
             backspaceScrubState = state
-            if settings.enableHaptics {
-                impactGenerator.impactOccurred(intensity: 0.36)
-            }
+            triggerHaptic(scale: 0.72)
         }
 
         let deleteCount = state.selectedDeleteCount
@@ -2587,7 +2590,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func holdHaptic() {
-        if settings.enableHaptics { impactGenerator.impactOccurred(intensity: 0.50) }
+        if settings.enableHaptics { triggerHaptic(scale: 1.0) }
     }
 
     private func cancelLongPress() {
@@ -2773,8 +2776,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
         guard next != highlightedModeMenuItem else { return }
         highlightedModeMenuItem = next
-        if next != nil && settings.enableHaptics {
-            impactGenerator.impactOccurred(intensity: 0.28)
+        if next != nil {
+            triggerHaptic(scale: 0.56)
         }
         updateModeMenuHighlight()
     }
@@ -2981,9 +2984,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     func topBarDidTapAction(_ action: TopBarAction) {
         dismissAlternatives()
-        if settings.enableHaptics {
-            impactGenerator.impactOccurred(intensity: 0.45)
-        }
+        triggerHaptic(scale: 0.85)
 
         switch action {
         case .clipboard:
@@ -3140,6 +3141,23 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidToggleHaptics(_ enabled: Bool) {
         settings.enableHaptics = enabled
         SharedStore.shared.saveSettings(settings)
+        settingsDrawer.update(settings: settings, isDark: isDarkTheme)
+        if enabled { triggerHaptic(scale: 1.0) }
+    }
+
+    func settingsDrawerDidChangeHapticIntensity(_ intensity: Double, persist: Bool) {
+        let clamped = min(max(intensity, 0.15), 1.0)
+        settings.hapticIntensity = clamped
+        if persist {
+            SharedStore.shared.saveSettings(settings)
+            settingsDrawerHaptic()
+        } else {
+            let step = Int(round(clamped * 20))
+            if step != lastHapticSliderStep {
+                lastHapticSliderStep = step
+                settingsDrawerHaptic()
+            }
+        }
     }
 
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool) {
@@ -3171,14 +3189,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if persist { SharedStore.shared.saveSettings(settings) }
         applyHeightConstraint()
         laidOutSize = .zero
-        keysSurface.setNeedsLayout()
-    }
-
-    func settingsDrawerDidChangeOneHandedMode(_ mode: OneHandedMode) {
-        settings.oneHandedMode = mode
-        SharedStore.shared.saveSettings(settings)
-        laidOutSize = .zero
-        layoutKeyFrames()
         keysSurface.setNeedsLayout()
     }
 
