@@ -33,6 +33,23 @@ struct NativeKeyRegressionChecks {
                 }
             }
         }
+        // Dedicated number row must keep 5 rows and identical outer bottom-row weights across all compact pages.
+        for punctuation in [false, true] {
+            let letterRows = KeyboardLayoutData.rows(for: .letters, shiftState: .lowercase, showCommaAndPeriod: punctuation, showNumberRow: true)
+            let numberRows = KeyboardLayoutData.rows(for: .numbers, shiftState: .lowercase, showCommaAndPeriod: punctuation, showNumberRow: true)
+            let symbolRows = KeyboardLayoutData.rows(for: .symbols, shiftState: .lowercase, showCommaAndPeriod: punctuation, showNumberRow: true)
+            for pageRows in [letterRows, numberRows, symbolRows] {
+                precondition(pageRows.count == 5)
+                precondition(pageRows[0].map(\.label) == letterRows[0].map(\.label))
+                let flat = pageRows.flatMap { $0 }
+                precondition(Set(flat.map(\.id)).count == flat.count)
+                precondition(pageRows[4].first?.widthWeight == letterRows[4].first?.widthWeight)
+                precondition(pageRows[4].last?.widthWeight == letterRows[4].last?.widthWeight)
+                let totalWeight = pageRows[4].reduce(0.0) { $0 + $1.widthWeight }
+                let letterTotal = letterRows[4].reduce(0.0) { $0 + $1.widthWeight }
+                precondition(abs(totalWeight - letterTotal) < 0.0001)
+            }
+        }
 
         let history = TextHistoryTracker()
         history.recordInsert("hello")

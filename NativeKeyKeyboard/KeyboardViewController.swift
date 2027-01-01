@@ -671,10 +671,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let baseKeysHeight: CGFloat = isFloatingPadMode ? 227 : useFullPadLayout ? (view.bounds.width > 1000 ? 340 : 260) : (traitCollection.verticalSizeClass == .compact ? 166 : 214)
         let scaledKeysHeight = round(baseKeysHeight * CGFloat(settings.keyboardHeightScale))
         let baseExtraNum: CGFloat = traitCollection.verticalSizeClass == .compact ? 40 : (useFullPadLayout ? 56 : 55)
-        // Only `.letters` (and full-height Settings) adds the 5th dedicated number row, so
-        // `.numbers` and `.symbols` keep the exact same per-row key height as `.letters`.
-        let pageHasNumRow = settings.showNumberRow && (currentPage == .letters || drawerMode == .settings)
-        let extraNumberRow: CGFloat = pageHasNumRow ? round(baseExtraNum * CGFloat(settings.numberRowHeightScale) * CGFloat(settings.keyboardHeightScale)) : 0
+        // Keep the same total height across `.letters`, `.numbers`, `.symbols`, and Settings so
+        // switching pages never jumps or stretches keys vertically.
+        let extraNumberRow: CGFloat = settings.showNumberRow ? round(baseExtraNum * CGFloat(settings.numberRowHeightScale) * CGFloat(settings.keyboardHeightScale)) : 0
         let wantsBarSpace = settings.showTopBar || drawerMode != .none || barVisible
         let targetHeight: CGFloat = scaledKeysHeight + extraNumberRow + (wantsBarSpace ? 40 : 0)
         if let existing = heightConstraint {
@@ -939,7 +938,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let activeRight = safeRight + (oneHanded == .left ? gutterWidth : 0)
         let activeWidth = bounds.width - activeLeft - activeRight
         let usableWidth = activeWidth - sidePadding * 2
-        let hasNumRow = (currentPage == .letters && settings.showNumberRow && rowCount >= 5)
+        let hasNumRow = (settings.showNumberRow && rowCount >= 5)
         let numScale = CGFloat(settings.numberRowHeightScale)
         let kbScale = CGFloat(settings.keyboardHeightScale)
         let maxRowHeight: CGFloat = (useFullPadLayout ? 74.0 : 46.0) * kbScale
@@ -998,13 +997,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
             let rowAvailableWidth = activeWidth - rowLeadingInset - rowTrailingInset
-            let totalGaps = horizontalGap * CGFloat(max(0, specs.count - 1))
+            let isMatchedBottomRow = !useFullPadLayout && settings.showCommaAndPeriod && currentPage != .letters && rowIdx == rowCount - 1 && specs.count == 3
+            let referenceGapCount = isMatchedBottomRow ? 4 : max(0, specs.count - 1)
+            let totalGaps = horizontalGap * CGFloat(referenceGapCount)
             let totalWeight = specs.reduce(0.0) { $0 + $1.widthWeight }
             let unitWidth = (rowAvailableWidth - totalGaps) / CGFloat(totalWeight)
+            let extraSpaceWidth = isMatchedBottomRow ? horizontalGap * 2 : 0
 
             var x = activeLeft + rowLeadingInset
             for (idx, keyView) in subviews.enumerated() {
-                let width = unitWidth * CGFloat(specs[idx].widthWeight)
+                let isSpace = isMatchedBottomRow && specs[idx].kind == .space
+                let width = unitWidth * CGFloat(specs[idx].widthWeight) + (isSpace ? extraSpaceWidth : 0)
                 keyView.frame = CGRect(x: x, y: 0, width: width, height: rowHeight)
                 x += width + horizontalGap
 
@@ -1236,7 +1239,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func commitRollover(_ existing: TouchSession, incomingTouch: UITouch) {
-        guard !existing.committed && existing.mode != .cursorScrub && existing.initialKey.spec.kind != .dismiss else { return }
+        guard !existing.committed && existing.mode != .cursorScrub && existing.mode != .modeMenu && existing.initialKey.spec.kind != .dismiss else { return }
         // A pinch takes this one back.
         switch existing.initialKey.spec.kind {
         case .character, .comma, .period, .space:
@@ -1682,7 +1685,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func showPage(_ page: KeyboardPage) {
         typedOnPage = false
         currentPage = page
-        applyHeightConstraint()
         rebuildKeys()
         updateAutoCapitalization()
     }

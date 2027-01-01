@@ -141,6 +141,7 @@ public enum KeyboardLayoutData {
         case .numbers:
             let r1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
             let r2 = ["-", "/", ":", ";", "(", ")", currency, "&", "@", "\""].map { charKey($0, upper: false, includeFlick: false) }
+            let extraRow = ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="].map { charKey($0, upper: false, includeFlick: false) }
             var r3: [KeySpec] = [
                 KeySpec(id: "toSymbols", kind: .modeSwitch(target: .symbols, label: "#+="), label: "#+=", widthWeight: 1.38, isSecondary: true)
             ]
@@ -151,14 +152,18 @@ public enum KeyboardLayoutData {
                 leftMode: .modeSwitch(target: .letters, label: "ABC"),
                 leftLabel: "ABC",
                 showCommaAndPeriod: false,
+                matchLettersOuterWidths: showCommaAndPeriod,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
-            return [r1, r2, r3, r4]
+            // Keep 5 rows when the dedicated number row is on so height & 1–0 never jump.
+            return showNumberRow ? [r1, r2, extraRow, r3, r4] : [r1, r2, r3, r4]
 
         case .symbols:
+            let numRow = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
             let r1 = ["[", "]", "{", "}", "#", "%", "^", "*", "+", "="].map { charKey($0, upper: false, includeFlick: false) }
             let r2 = (["_", "\\", "|", "~", "<", ">"] + otherCurrencies + ["•"]).map { charKey($0, upper: false, includeFlick: false) }
+            let moreSym = ["§", "°", "±", "×", "÷", "«", "»", "…", "–", "—"].map { charKey($0, upper: false, includeFlick: false) }
             var r3: [KeySpec] = [
                 KeySpec(id: "toNumbers", kind: .modeSwitch(target: .numbers, label: "123"), label: "123", widthWeight: 1.38, isSecondary: true)
             ]
@@ -169,10 +174,11 @@ public enum KeyboardLayoutData {
                 leftMode: .modeSwitch(target: .letters, label: "ABC"),
                 leftLabel: "ABC",
                 showCommaAndPeriod: false,
+                matchLettersOuterWidths: showCommaAndPeriod,
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
-            return [r1, r2, r3, r4]
+            return showNumberRow ? [numRow, r2, moreSym, r3, r4] : [r1, r2, r3, r4]
         }
     }
 
@@ -296,11 +302,13 @@ public enum KeyboardLayoutData {
         leftMode: KeyKind,
         leftLabel: String,
         showCommaAndPeriod: Bool,
+        matchLettersOuterWidths: Bool = false,
         returnLabel: String,
         returnSystemImage: String?
     ) -> [KeySpec] {
+        let keepOuter = showCommaAndPeriod || matchLettersOuterWidths
         var row: [KeySpec] = [
-            KeySpec(id: "mode", kind: leftMode, label: leftLabel, widthWeight: showCommaAndPeriod ? 1.55 : 2.15, isSecondary: true)
+            KeySpec(id: "mode", kind: leftMode, label: leftLabel, widthWeight: keepOuter ? 1.55 : 2.15, isSecondary: true)
         ]
 
         if showCommaAndPeriod {
@@ -316,12 +324,13 @@ public enum KeyboardLayoutData {
             )
         }
 
+        let spaceWeight: Double = showCommaAndPeriod ? 4.65 : (matchLettersOuterWidths ? 6.45 : 5.15)
         row.append(
             KeySpec(
                 id: "space",
                 kind: .space,
                 label: " ",
-                widthWeight: showCommaAndPeriod ? 4.65 : 5.15
+                widthWeight: spaceWeight
             )
         )
 
@@ -344,7 +353,7 @@ public enum KeyboardLayoutData {
                 kind: .returnKey,
                 label: returnSystemImage == nil ? returnLabel : "",
                 systemImage: returnSystemImage,
-                widthWeight: showCommaAndPeriod ? 1.65 : 2.15,
+                widthWeight: keepOuter ? 1.65 : 2.15,
                 isAccent: true
             )
         )
