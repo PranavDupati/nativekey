@@ -1835,7 +1835,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         // Check validity cache FIRST so valid English words skip expensive UITextChecker.guesses().
         let isValid: Bool = {
             if word.first?.isUppercase == true, let last = prefix.last, !".!?\n".contains(last) { return true }
-            if word.count <= 2 { return false }
+            if word.count <= 1 { return true }
             if let cached = self.spellCheckCache[word] { return cached }
             let range = NSRange(location: 0, length: word.utf16.count)
             let valid = ["en_US", "en_GB"].contains { language in
@@ -1848,7 +1848,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             return valid
         }()
         let guesses: [String] = {
-            guard !isValid, word.count >= 2 else { return [] }
+            // Never let fuzzy UITextChecker guesses rewrite 1–2 letter words (e.g. "is" -> "are").
+            guard !isValid, word.count >= 3 else { return [] }
             let range = NSRange(location: 0, length: word.utf16.count)
             return self.spellChecker.guesses(forWordRange: range, in: word, language: "en_US") ?? []
         }()

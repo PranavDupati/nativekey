@@ -83,12 +83,15 @@ public final class ContextAutocorrectEngine: Sendable {
         }
 
         // 2. Build unified candidate pool (SymSpell primary + bounded Apple UITextChecker guesses).
+        //    Never let fuzzy UITextChecker guesses rewrite 1–2 letter words (e.g. "is" -> "are").
         var candidates: [String] = []
         candidates.reserveCapacity(boundedGuesses.count + 2)
         if let primary { candidates.append(primary) }
-        for g in boundedGuesses {
-            if !g.isEmpty, g.lowercased() != lower, !candidates.contains(where: { $0.caseInsensitiveCompare(g) == .orderedSame }) {
-                candidates.append(g)
+        if word.count >= 3 && isSystemValid != true {
+            for g in boundedGuesses {
+                if !g.isEmpty, g.lowercased() != lower, !candidates.contains(where: { $0.caseInsensitiveCompare(g) == .orderedSame }) {
+                    candidates.append(g)
+                }
             }
         }
 

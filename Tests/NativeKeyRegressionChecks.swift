@@ -82,6 +82,11 @@ struct NativeKeyRegressionChecks {
         precondition(ctxEngine.correction(for: "teh", previousWord: "in") == "the")
         precondition(ctxEngine.correction(for: "ill", previousWord: "feel") == nil)
         precondition(ctxEngine.correction(for: "ill", previousWord: "tomorrow") == "I'll")
+        // Short common words must NEVER be rewritten by fuzzy UITextChecker guesses (e.g. "is" -> "are").
+        for shortWord in ["is", "am", "be", "to", "of", "in", "on", "at", "my", "me", "we", "he", "so", "no", "it", "if", "as", "or", "by", "do", "go"] {
+            precondition(ctxEngine.correction(for: shortWord, previousWord: "they", systemGuesses: ["are", "its", "us"], isSystemValid: false) == nil,
+                         "unexpectedly rewrote '\(shortWord)'")
+        }
 
         let neural = NeuralSwipeEngine.shared
         precondition(neural.isReady, "NeuralSwipeEngine failed to load swipe-model.bin")
