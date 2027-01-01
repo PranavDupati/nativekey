@@ -36,6 +36,11 @@ final class SettingsDrawerView: UIView {
 
     private let headerLabel = UILabel()
     private let sectionTabs = UISegmentedControl(items: ["Typing", "Top Bar"])
+    private let scrollContainer = DrawerScrollEdgeContainer(
+        topClearHeight: DrawerMetrics.topInset + DrawerMetrics.headerHeight - 2,
+        topFadeHeight: 12,
+        bottomFadeHeight: 16
+    )
     private lazy var closeButton = DrawerIconButton(
         systemImage: "xmark",
         accessibilityLabel: "Close Quick Settings",
@@ -102,6 +107,11 @@ final class SettingsDrawerView: UIView {
 
         let headerBar = UIView()
         headerBar.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(scrollContainer)
+
+        setupTypingTab()
+        setupTopBarTab()
+
         addSubview(headerBar)
 
         headerLabel.text = "Settings"
@@ -117,10 +127,18 @@ final class SettingsDrawerView: UIView {
         headerBar.addSubview(sectionTabs)
         headerBar.addSubview(closeButton)
 
-        setupTypingTab()
-        setupTopBarTab()
+        let topContentInset = DrawerMetrics.topInset + DrawerMetrics.headerHeight + DrawerMetrics.headerBottomSpacing
+        DrawerScrollEdgeContainer.configureSoftEdges(on: typingScrollView, topInset: topContentInset, bottomInset: 14)
+        DrawerScrollEdgeContainer.configureSoftEdges(on: topBarScrollView, topInset: topContentInset, bottomInset: 14)
+        typingScrollView.contentOffset = CGPoint(x: 0, y: -topContentInset)
+        topBarScrollView.contentOffset = CGPoint(x: 0, y: -topContentInset)
 
         NSLayoutConstraint.activate([
+            scrollContainer.topAnchor.constraint(equalTo: topAnchor),
+            scrollContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollContainer.bottomAnchor.constraint(equalTo: bottomAnchor),
+
             headerBar.topAnchor.constraint(equalTo: topAnchor, constant: DrawerMetrics.topInset),
             headerBar.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
             headerBar.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
@@ -137,34 +155,23 @@ final class SettingsDrawerView: UIView {
             closeButton.trailingAnchor.constraint(equalTo: headerBar.trailingAnchor),
             closeButton.centerYAnchor.constraint(equalTo: headerBar.centerYAnchor),
 
-            typingScrollView.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: DrawerMetrics.headerBottomSpacing),
-            typingScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
-            typingScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
-            typingScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DrawerMetrics.bottomInset),
+            typingStack.topAnchor.constraint(equalTo: typingScrollView.contentLayoutGuide.topAnchor),
+            typingStack.leadingAnchor.constraint(equalTo: typingScrollView.contentLayoutGuide.leadingAnchor, constant: DrawerMetrics.horizontalInset),
+            typingStack.trailingAnchor.constraint(equalTo: typingScrollView.contentLayoutGuide.trailingAnchor, constant: -DrawerMetrics.horizontalInset),
+            typingStack.bottomAnchor.constraint(equalTo: typingScrollView.contentLayoutGuide.bottomAnchor, constant: -6),
+            typingStack.widthAnchor.constraint(equalTo: typingScrollView.frameLayoutGuide.widthAnchor, constant: -(DrawerMetrics.horizontalInset * 2)),
 
-            typingStack.topAnchor.constraint(equalTo: typingScrollView.topAnchor),
-            typingStack.leadingAnchor.constraint(equalTo: typingScrollView.leadingAnchor),
-            typingStack.trailingAnchor.constraint(equalTo: typingScrollView.trailingAnchor),
-            typingStack.bottomAnchor.constraint(equalTo: typingScrollView.bottomAnchor, constant: -6),
-            typingStack.widthAnchor.constraint(equalTo: typingScrollView.widthAnchor),
-
-            topBarScrollView.topAnchor.constraint(equalTo: headerBar.bottomAnchor, constant: DrawerMetrics.headerBottomSpacing),
-            topBarScrollView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: DrawerMetrics.horizontalInset),
-            topBarScrollView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -DrawerMetrics.horizontalInset),
-            topBarScrollView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -DrawerMetrics.bottomInset),
-
-            topBarStack.topAnchor.constraint(equalTo: topBarScrollView.topAnchor),
-            topBarStack.leadingAnchor.constraint(equalTo: topBarScrollView.leadingAnchor),
-            topBarStack.trailingAnchor.constraint(equalTo: topBarScrollView.trailingAnchor),
-            topBarStack.bottomAnchor.constraint(equalTo: topBarScrollView.bottomAnchor, constant: -6),
-            topBarStack.widthAnchor.constraint(equalTo: topBarScrollView.widthAnchor)
+            topBarStack.topAnchor.constraint(equalTo: topBarScrollView.contentLayoutGuide.topAnchor),
+            topBarStack.leadingAnchor.constraint(equalTo: topBarScrollView.contentLayoutGuide.leadingAnchor, constant: DrawerMetrics.horizontalInset),
+            topBarStack.trailingAnchor.constraint(equalTo: topBarScrollView.contentLayoutGuide.trailingAnchor, constant: -DrawerMetrics.horizontalInset),
+            topBarStack.bottomAnchor.constraint(equalTo: topBarScrollView.contentLayoutGuide.bottomAnchor, constant: -6),
+            topBarStack.widthAnchor.constraint(equalTo: topBarScrollView.frameLayoutGuide.widthAnchor, constant: -(DrawerMetrics.horizontalInset * 2))
         ])
     }
 
     private func setupTypingTab() {
         typingScrollView.showsVerticalScrollIndicator = false
-        typingScrollView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(typingScrollView)
+        scrollContainer.installScrollView(typingScrollView)
 
         typingStack.axis = .vertical
         typingStack.spacing = 6
@@ -289,8 +296,7 @@ final class SettingsDrawerView: UIView {
     private func setupTopBarTab() {
         topBarScrollView.showsVerticalScrollIndicator = false
         topBarScrollView.isHidden = true
-        topBarScrollView.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(topBarScrollView)
+        scrollContainer.installScrollView(topBarScrollView)
 
         topBarStack.axis = .vertical
         topBarStack.spacing = 6
@@ -520,6 +526,7 @@ final class SettingsDrawerView: UIView {
     func update(settings: KeyboardSettings, isDark: Bool) {
         let palette = DrawerPalette.resolve(isDark: isDark)
 
+        scrollContainer.applyTheme(isDark: isDark)
         headerLabel.textColor = palette.primaryText
         closeButton.apply(palette: palette)
         autocorrectHeader.apply(palette: palette)

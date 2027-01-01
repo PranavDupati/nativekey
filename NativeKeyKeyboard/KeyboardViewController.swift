@@ -180,11 +180,30 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let inputModeButton = UIButton(type: .system)
     private let keysSurface = KeyboardKeysSurface()
     private let oneHandedExpandButton = UIButton(type: .system)
-    // Drawers are most of the keyboard's views and memory, so each is built the first time it opens.
-    private lazy var clipboardDrawer = install(ClipboardDrawerView()) { $0.delegate = self }
-    private lazy var emojiDrawer = install(EmojiDrawerView()) { $0.delegate = self }
-    private lazy var settingsDrawer = install(SettingsDrawerView()) { $0.delegate = self }
+    // Drawers are most of the keyboard's views and memory, so each is built on demand and dropped on memory warnings.
+    private var clipboardDrawerStorage: ClipboardDrawerView?
+    private var emojiDrawerStorage: EmojiDrawerView?
+    private var settingsDrawerStorage: SettingsDrawerView?
+    private var clipboardDrawer: ClipboardDrawerView {
+        if let existing = clipboardDrawerStorage { return existing }
+        let drawer = install(ClipboardDrawerView()) { $0.delegate = self }
+        clipboardDrawerStorage = drawer
+        return drawer
+    }
+    private var emojiDrawer: EmojiDrawerView {
+        if let existing = emojiDrawerStorage { return existing }
+        let drawer = install(EmojiDrawerView()) { $0.delegate = self }
+        emojiDrawerStorage = drawer
+        return drawer
+    }
+    private var settingsDrawer: SettingsDrawerView {
+        if let existing = settingsDrawerStorage { return existing }
+        let drawer = install(SettingsDrawerView()) { $0.delegate = self }
+        settingsDrawerStorage = drawer
+        return drawer
+    }
     private var openDrawer: UIView?
+    private var pasteboardWarmupWorkItem: DispatchWorkItem?
     private let backspaceScrubBar = BackspaceScrubBarView()
     private let deletePreviewView = UIView()
     private let deletePreviewLabel = UILabel()
@@ -290,18 +309,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             controller.applyHeightConstraint()
         }
 
-        // Load dictionaries and the neural swipe model off the main thread once keys are on screen,
-        // avoiding any first-keystroke or first-swipe hitch. Do not eagerly allocate the fallback decoder.
+        // Load dictionaries and the neural swipe model off the main thread in staggered `.utility`
+        // passes so launch rendering never competes for CPU or hits a Jetsam spike inside Messages/X.
         suggestionEngine.usesDictionary = false
-        Task.detached(priority: .userInitiated) { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             await self?.dictionaryDidLoad(AutocorrectEngine.shared)
             _ = BigramLanguageModel.shared
+            try? await Task.sleep(for: .milliseconds(500))
             _ = NeuralSwipeEngine.shared
         }
 
         ensureSettingsActionAccessible(&settings)
-        applyHeightConstraint() // `viewWillAppear` themes and builds the keys once the field is known.
+        applyHeightConstraint()
+        applyTheme()
+        rebuildKeys() // Guarantee the very first rendered frame is never a blank glass slab.
     }
 
     private func dictionaryDidLoad(_ engine: AutocorrectEngine) {
@@ -346,6 +368,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
         applyHeightConstraint()
         applyTheme()
+        keysSurface.isHidden = (drawerMode != .none)
+        keysSurface.alpha = 1
+        topBarContainer.alpha = 1
         if needsRebuild {
             rebuildKeys()
         } else {
@@ -355,18 +380,50 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         refreshSuggestions()
         refreshTopBar()
 
-        // Once per copied item, so a clip the user deleted does not come back on the next open.
+        // Defer pasteboard XPC off `viewWillAppear` so slow `pasteboardd` responses inside Messages
+        // or third-party hosts can never stall or watchdog-kill keyboard presentation.
+        pasteboardWarmupWorkItem?.cancel()
         if settings.autoCaptureClipboard && hasFullAccess {
-            let key = "nativekey.lastCapturedChangeCount", count = UIPasteboard.general.changeCount
-            if SharedStore.shared.userDefaults.integer(forKey: key) != count {
-                SharedStore.shared.userDefaults.set(count, forKey: key)
-                captureCurrentPasteboard(silent: true)
+            let item = DispatchWorkItem { [weak self] in
+                guard let self,
+                      self.view.window != nil,
+                      self.settings.autoCaptureClipboard,
+                      self.hasFullAccess else { return }
+                self.refreshFieldTraitsIfNeeded()
+                guard !self.cachedIsSensitiveField else { return }
+                let key = "nativekey.lastCapturedChangeCount", count = UIPasteboard.general.changeCount
+                if SharedStore.shared.userDefaults.integer(forKey: key) != count {
+                    SharedStore.shared.userDefaults.set(count, forKey: key)
+                    self.captureCurrentPasteboard(silent: true)
+                }
             }
+            pasteboardWarmupWorkItem = item
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: item)
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        // Self-healing guard against blank/disappeared keyboards after host transitions or reloads.
+        if drawerMode == .none {
+            keysSurface.isHidden = false
+            keysSurface.alpha = 1
+            topBarContainer.alpha = 1
+        }
+        if keyViews.isEmpty {
+            applyHeightConstraint()
+            applyTheme()
+            rebuildKeys()
+        } else if keysSurface.bounds.width > 10 && keysSurface.bounds.height > 10 &&
+                    keysSurface.bounds.size != laidOutSize {
+            layoutKeyFrames()
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        pasteboardWarmupWorkItem?.cancel()
+        pasteboardWarmupWorkItem = nil
         dismissModeMenu()
         dismissAlternatives()
         hideCallout()
@@ -381,6 +438,21 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     override func didReceiveMemoryWarning() {
         super.didReceiveMemoryWarning()
         spellCheckCache.removeAll(keepingCapacity: false)
+        autocorrectEngine?.clearSessionIgnores()
+        // Release closed drawers (UITableView / Emoji UICollectionView / CoreText caches) to stay
+        // comfortably below iOS keyboard extension Jetsam limits in heavy hosts like Messages.
+        if drawerMode != .clipboard, let drawer = clipboardDrawerStorage {
+            drawer.removeFromSuperview()
+            clipboardDrawerStorage = nil
+        }
+        if drawerMode != .emoji, let drawer = emojiDrawerStorage {
+            drawer.removeFromSuperview()
+            emojiDrawerStorage = nil
+        }
+        if drawerMode != .settings, let drawer = settingsDrawerStorage {
+            drawer.removeFromSuperview()
+            settingsDrawerStorage = nil
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -389,6 +461,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         if inputModeButton.isHidden == needsInputModeSwitchKey {
             inputModeButton.isHidden = !needsInputModeSwitchKey
             if !settings.showTopBar { applyHeightConstraint() }
+        }
+        if keyViews.isEmpty {
+            rebuildKeys()
+        } else if keysSurface.bounds.width > 10 && keysSurface.bounds.height > 10 &&
+                    keysSurface.bounds.size != laidOutSize {
+            layoutKeyFrames()
         }
         if isFloatingPadMode {
             let maxOffset = max(0, (view.bounds.width - 332) / 2 - 12)
@@ -791,17 +869,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         deletePreviewView.layer.borderColor = dark
             ? UIColor.white.withAlphaComponent(0.22).cgColor
             : UIColor.black.withAlphaComponent(0.10).cgColor
-        if drawerMode == .clipboard {
-            clipboardDrawer.update(
+        if drawerMode == .clipboard, let drawer = clipboardDrawerStorage {
+            drawer.update(
                 items: clipboardStore.items,
                 isDark: dark,
                 hasFullAccess: hasFullAccess,
                 statusMessage: clipboardStatusMessage
             )
-        } else if drawerMode == .settings {
-            settingsDrawer.update(settings: settings, isDark: dark)
-        } else if drawerMode == .emoji {
-            emojiDrawer.applyTheme(isDark: dark)
+        } else if drawerMode == .settings, let drawer = settingsDrawerStorage {
+            drawer.update(settings: settings, isDark: dark)
+        } else if drawerMode == .emoji, let drawer = emojiDrawerStorage {
+            drawer.applyTheme(isDark: dark)
         }
     }
 
@@ -866,7 +944,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         hideCallout()
         dismissAlternatives()
         dismissModeMenu()
-        if backspaceScrubState != nil { finishBackspaceScrub(commit: false) }
+        if backspaceScrubState != nil { finishBackspaceScrub(commit: false, animated: false) }
         for session in activeSessions.values {
             session.currentKey.setPressed(false)
             session.initialKey.setPressed(false)
@@ -2408,19 +2486,28 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         deletePreviewLabel.attributedText = attr
     }
 
-    private func finishBackspaceScrub(commit: Bool) {
+    private func finishBackspaceScrub(commit: Bool, animated: Bool = true) {
         let state = backspaceScrubState
         backspaceScrubState = nil
 
-        UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+        if animated {
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                state?.row.alpha = 1
+                self.backspaceScrubBar.alpha = 0
+                self.deletePreviewView.alpha = 0
+                self.topBarContainer.alpha = 1
+            } completion: { _ in
+                guard self.backspaceScrubState == nil else { return }
+                self.backspaceScrubBar.isHidden = true
+                self.deletePreviewView.isHidden = true
+            }
+        } else {
             state?.row.alpha = 1
-            self.backspaceScrubBar.alpha = 0
-            self.deletePreviewView.alpha = 0
-            self.topBarContainer.alpha = 1
-        } completion: { _ in
-            guard self.backspaceScrubState == nil else { return }
-            self.backspaceScrubBar.isHidden = true
-            self.deletePreviewView.isHidden = true
+            backspaceScrubBar.alpha = 0
+            deletePreviewView.alpha = 0
+            topBarContainer.alpha = 1
+            backspaceScrubBar.isHidden = true
+            deletePreviewView.isHidden = true
         }
 
         guard commit, let state, state.selectedDeleteCount > 0,

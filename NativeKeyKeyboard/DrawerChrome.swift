@@ -139,13 +139,6 @@ final class DrawerGroupedCard: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // Apple HIG minimum 44x44 pt hit target while keeping the crisp 26 pt visual capsule.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let padX = max(0, (44 - bounds.width) * 0.5)
-        let padY = max(0, (44 - bounds.height) * 0.5)
-        return bounds.insetBy(dx: -padX, dy: -padY).contains(point)
-    }
-
     func addRow(_ view: UIView, leadingSeparatorInset: CGFloat = DrawerMetrics.separatorInset) {
         if !stackView.arrangedSubviews.isEmpty {
             let holder = UIView()
@@ -210,16 +203,133 @@ final class DrawerSectionHeader: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    // Apple HIG minimum 44x44 pt hit target while keeping the crisp 26 pt visual capsule.
-    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let padX = max(0, (44 - bounds.width) * 0.5)
-        let padY = max(0, (44 - bounds.height) * 0.5)
-        return bounds.insetBy(dx: -padX, dy: -padY).contains(point)
-    }
-
     func apply(palette: DrawerPalette) {
         titleLabel.textColor = palette.secondaryText
         hintLabel.textColor = palette.tertiaryText
+    }
+}
+
+/// Hosts a scrollable drawer view underneath floating chrome with iOS 26/27 progressive
+/// scroll-edge blur (`UIScrollEdgeEffect.Style.soft`) and a smooth feathered fade mask
+/// so scrolled rows dissolve seamlessly instead of slicing at a hard horizontal edge.
+final class DrawerScrollEdgeContainer: UIView {
+    private let scrollHost = UIView()
+    private let fadeMask = CAGradientLayer()
+    private let topBlurContainer = UIView()
+    private let topBlurView = UIVisualEffectView(effect: nil)
+    private let topBlurMask = CAGradientLayer()
+    private let topFadeHeight: CGFloat
+    private let topClearHeight: CGFloat
+    private let bottomFadeHeight: CGFloat
+
+    init(topClearHeight: CGFloat = 34, topFadeHeight: CGFloat = 14, bottomFadeHeight: CGFloat = 14) {
+        self.topClearHeight = topClearHeight
+        self.topFadeHeight = topFadeHeight
+        self.bottomFadeHeight = bottomFadeHeight
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        backgroundColor = .clear
+
+        scrollHost.translatesAutoresizingMaskIntoConstraints = false
+        scrollHost.backgroundColor = .clear
+        fadeMask.startPoint = CGPoint(x: 0.5, y: 0.0)
+        fadeMask.endPoint = CGPoint(x: 0.5, y: 1.0)
+        scrollHost.layer.mask = fadeMask
+        addSubview(scrollHost)
+
+        topBlurContainer.isUserInteractionEnabled = false
+        topBlurContainer.backgroundColor = .clear
+        topBlurView.isUserInteractionEnabled = false
+        topBlurContainer.addSubview(topBlurView)
+        topBlurMask.startPoint = CGPoint(x: 0.5, y: 0.0)
+        topBlurMask.endPoint = CGPoint(x: 0.5, y: 1.0)
+        topBlurMask.colors = [
+            UIColor.white.cgColor,
+            UIColor.white.withAlphaComponent(0.90).cgColor,
+            UIColor.white.withAlphaComponent(0.40).cgColor,
+            UIColor.clear.cgColor
+        ]
+        topBlurMask.locations = [0.0, 0.48, 0.78, 1.0]
+        topBlurContainer.layer.mask = topBlurMask
+        addSubview(topBlurContainer)
+
+        NSLayoutConstraint.activate([
+            scrollHost.topAnchor.constraint(equalTo: topAnchor),
+            scrollHost.leadingAnchor.constraint(equalTo: leadingAnchor),
+            scrollHost.trailingAnchor.constraint(equalTo: trailingAnchor),
+            scrollHost.bottomAnchor.constraint(equalTo: bottomAnchor)
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    static func configureSoftEdges(on scrollView: UIScrollView, topInset: CGFloat, bottomInset: CGFloat) {
+        scrollView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
+        scrollView.scrollIndicatorInsets = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
+        scrollView.contentInsetAdjustmentBehavior = .never
+        scrollView.alwaysBounceVertical = true
+        if #available(iOS 26.0, *) {
+            scrollView.topEdgeEffect.style = .soft
+            scrollView.topEdgeEffect.isHidden = false
+            scrollView.bottomEdgeEffect.style = .soft
+            scrollView.bottomEdgeEffect.isHidden = false
+        }
+    }
+
+    func applyTheme(isDark: Bool) {
+        if UIAccessibility.isReduceTransparencyEnabled {
+            topBlurView.effect = nil
+            topBlurContainer.isHidden = true
+        } else {
+            topBlurContainer.isHidden = false
+            topBlurView.effect = UIBlurEffect(style: isDark ? .systemThinMaterialDark : .systemThinMaterialLight)
+            topBlurView.alpha = isDark ? 0.58 : 0.68
+        }
+    }
+
+    func installScrollView(_ scrollView: UIScrollView) {
+        scrollView.translatesAutoresizingMaskIntoConstraints = false
+        scrollHost.addSubview(scrollView)
+        NSLayoutConstraint.activate([
+            scrollView.topAnchor.constraint(equalTo: scrollHost.topAnchor),
+            scrollView.leadingAnchor.constraint(equalTo: scrollHost.leadingAnchor),
+            scrollView.trailingAnchor.constraint(equalTo: scrollHost.trailingAnchor),
+            scrollView.bottomAnchor.constraint(equalTo: scrollHost.bottomAnchor)
+        ])
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let h = bounds.height
+        guard h > 1 else { return }
+
+        let blurH = min(h, topClearHeight + topFadeHeight + 4)
+        topBlurContainer.frame = CGRect(x: 0, y: 0, width: bounds.width, height: blurH)
+        topBlurView.frame = topBlurContainer.bounds
+        topBlurMask.frame = topBlurContainer.bounds
+
+        fadeMask.frame = bounds
+        let pClear = max(0, min(0.4, (topClearHeight - 10) / h))
+        let pMid = max(pClear, min(0.6, (topClearHeight + topFadeHeight * 0.25) / h))
+        let pFull = max(pMid, min(0.75, (topClearHeight + topFadeHeight * 0.85) / h))
+        let pBotStart = max(pFull, min(1.0, (h - bottomFadeHeight) / h))
+
+        fadeMask.colors = [
+            UIColor.clear.cgColor,
+            UIColor.white.withAlphaComponent(0.32).cgColor,
+            UIColor.white.cgColor,
+            UIColor.white.cgColor,
+            UIColor.white.withAlphaComponent(0.20).cgColor
+        ]
+        fadeMask.locations = [
+            NSNumber(value: Double(pClear)),
+            NSNumber(value: Double(pMid)),
+            NSNumber(value: Double(pFull)),
+            NSNumber(value: Double(pBotStart)),
+            NSNumber(value: 1.0)
+        ]
     }
 }
 

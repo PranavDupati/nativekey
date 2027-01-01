@@ -142,10 +142,17 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
     }
 
     private init() {
-        guard let url = Self.findModelURL(),
-              let bytes = try? Data(contentsOf: url, options: .mappedIfSafe),
-              Self.verifySHA256(bytes),
-              let parsed = Self.parseSKNN(bytes) else {
+        let loaded: (ParsedModel, [TrieNode], [LexWord])? = autoreleasepool {
+            guard let url = Self.findModelURL(),
+                  let bytes = try? Data(contentsOf: url, options: .mappedIfSafe),
+                  Self.verifySHA256(bytes),
+                  let parsed = Self.parseSKNN(bytes) else {
+                return nil
+            }
+            let (nodes, words) = Self.buildLexicon()
+            return (parsed, nodes, words)
+        }
+        guard let (parsed, nodes, words) = loaded else {
             self.steps = 0
             self.kernel = 0
             self.hidden = 0
@@ -182,7 +189,6 @@ public final class NeuralSwipeEngine: @unchecked Sendable {
         self.blankW = parsed.blankW
         self.blankB = parsed.blankB
 
-        let (nodes, words) = Self.buildLexicon()
         self.trieNodes = nodes
         self.lexWords = words
         self.stamp = [UInt32](repeating: 0, count: nodes.count)

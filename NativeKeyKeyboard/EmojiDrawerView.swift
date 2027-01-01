@@ -71,6 +71,10 @@ final class EmojiDrawerView: UIView, UICollectionViewDataSource, UICollectionVie
 
         collectionView.backgroundColor = .clear
         collectionView.showsVerticalScrollIndicator = false
+        if #available(iOS 26.0, *) {
+            collectionView.topEdgeEffect.style = .soft
+            collectionView.bottomEdgeEffect.style = .soft
+        }
         collectionView.dataSource = self
         collectionView.delegate = self
         collectionView.register(EmojiCell.self, forCellWithReuseIdentifier: EmojiCell.reuseID)

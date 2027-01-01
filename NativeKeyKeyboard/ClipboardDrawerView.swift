@@ -89,6 +89,10 @@ final class ClipboardDrawerView: UIView, UITableViewDataSource, UITableViewDeleg
 
         tableView.backgroundColor = .clear
         tableView.separatorStyle = .none
+        if #available(iOS 26.0, *) {
+            tableView.topEdgeEffect.style = .soft
+            tableView.bottomEdgeEffect.style = .soft
+        }
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(ClipboardItemCell.self, forCellReuseIdentifier: ClipboardItemCell.reuseID)
