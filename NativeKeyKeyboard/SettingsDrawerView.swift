@@ -17,6 +17,7 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleHaptics(_ enabled: Bool)
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool)
     func settingsDrawerDidToggleNumberRow(_ enabled: Bool)
+    func settingsDrawerDidChangeOneHandedMode(_ mode: OneHandedMode)
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool)
     func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool)
     func settingsDrawerDidToggleShowTopBar(_ enabled: Bool)
@@ -49,6 +50,9 @@ final class SettingsDrawerView: UIView {
     private let intensityControl = UISegmentedControl(items: AutocorrectIntensity.allCases.map(\.title))
     private let behaviorHeader = DrawerSectionHeader(title: "Typing & Feel")
     private let behaviorCard = DrawerGroupedCard()
+    private let oneHandedControl = UISegmentedControl(items: OneHandedMode.allCases.map {
+        UIImage(systemName: $0.systemImage, withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .regular)) ?? UIImage()
+    })
     private let autoCapSwitch = UISwitch()
     private let doubleSpaceSwitch = UISwitch()
     private let keyPopupSwitch = UISwitch()
@@ -179,6 +183,34 @@ final class SettingsDrawerView: UIView {
         autocorrectCard.addRow(intensityContainer)
 
         // Typing & Feel grouped card (single inset group with crisp hairlines)
+        let oneHandedRow = UIView()
+        oneHandedRow.translatesAutoresizingMaskIntoConstraints = false
+        let oneHandedLabel = UILabel()
+        oneHandedLabel.text = "One-Handed"
+        oneHandedLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        oneHandedLabel.translatesAutoresizingMaskIntoConstraints = false
+        oneHandedRow.addSubview(oneHandedLabel)
+        primaryLabels.append(oneHandedLabel)
+
+        oneHandedControl.translatesAutoresizingMaskIntoConstraints = false
+        oneHandedControl.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            let all = OneHandedMode.allCases
+            let idx = max(0, min(all.count - 1, self.oneHandedControl.selectedSegmentIndex))
+            self.delegate?.settingsDrawerDidChangeOneHandedMode(all[idx])
+        }, for: .valueChanged)
+        oneHandedRow.addSubview(oneHandedControl)
+        NSLayoutConstraint.activate([
+            oneHandedRow.heightAnchor.constraint(equalToConstant: DrawerMetrics.rowHeight),
+            oneHandedLabel.leadingAnchor.constraint(equalTo: oneHandedRow.leadingAnchor, constant: DrawerMetrics.rowHorizontalPadding),
+            oneHandedLabel.centerYAnchor.constraint(equalTo: oneHandedRow.centerYAnchor),
+            oneHandedControl.trailingAnchor.constraint(equalTo: oneHandedRow.trailingAnchor, constant: -DrawerMetrics.rowHorizontalPadding),
+            oneHandedControl.centerYAnchor.constraint(equalTo: oneHandedRow.centerYAnchor),
+            oneHandedControl.widthAnchor.constraint(equalToConstant: 144),
+            oneHandedControl.heightAnchor.constraint(equalToConstant: DrawerMetrics.controlHeight)
+        ])
+        behaviorCard.addRow(oneHandedRow)
+
         let toggleItems: [(String, UISwitch, () -> Void)] = [
             ("Auto-Capitalize", autoCapSwitch, { [weak self] in
                 guard let self else { return }
@@ -358,8 +390,11 @@ final class SettingsDrawerView: UIView {
             label.textColor = palette.primaryText
         }
 
-        for seg in [sectionTabs, intensityControl, topBarModeControl] {
+        for seg in [sectionTabs, intensityControl, topBarModeControl, oneHandedControl] {
             DrawerStyle.apply(to: seg, palette: palette, fontSize: 11.5)
+        }
+        if let ohIdx = OneHandedMode.allCases.firstIndex(of: settings.oneHandedMode) {
+            oneHandedControl.selectedSegmentIndex = ohIdx
         }
 
         let intensity = settings.effectiveAutocorrectIntensity

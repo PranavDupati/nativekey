@@ -38,6 +38,14 @@ struct TypingSettingsView: View {
                 }
 
                 Section("Typing") {
+                    Picker("One-Handed", selection: $viewModel.settings.oneHandedMode) {
+                        ForEach(OneHandedMode.allCases) { mode in
+                            Image(systemName: mode.systemImage)
+                                .accessibilityLabel(mode.title)
+                                .tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
                     Toggle("Auto-Capitalize Sentences", isOn: $viewModel.settings.autoCapitalize)
                     Toggle("Double-Space Inserts Period", isOn: $viewModel.settings.doubleSpacePeriod)
                     Toggle("Pull-Down Key Flicks", isOn: $viewModel.settings.enableKeyFlicks)

@@ -1,5 +1,29 @@
 import Foundation
 
+public enum OneHandedMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case left
+    case center
+    case right
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .left: return "Left"
+        case .center: return "Full"
+        case .right: return "Right"
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .left: return "keyboard.onehanded.left"
+        case .center: return "keyboard"
+        case .right: return "keyboard.onehanded.right"
+        }
+    }
+}
+
 public enum AutocorrectIntensity: String, Codable, CaseIterable, Identifiable, Sendable {
     case off
     case light
@@ -35,6 +59,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var appearance: KeyboardAppearancePreference = .system
     public var showCommaAndPeriod: Bool = true
     public var showNumberRow: Bool = true
+    public var oneHandedMode: OneHandedMode = .center
     public var iPadFloatingMode: Bool = false
     public var enableHaptics: Bool = true
     public var enableKeyPopups: Bool = true
@@ -78,6 +103,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         appearance = (try? values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance)) ?? appearance
         showCommaAndPeriod = (try? values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod)) ?? showCommaAndPeriod
         showNumberRow = (try? values.decodeIfPresent(Bool.self, forKey: .showNumberRow)) ?? showNumberRow
+        oneHandedMode = (try? values.decodeIfPresent(OneHandedMode.self, forKey: .oneHandedMode)) ?? oneHandedMode
         iPadFloatingMode = (try? values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode)) ?? iPadFloatingMode
         enableHaptics = (try? values.decodeIfPresent(Bool.self, forKey: .enableHaptics)) ?? enableHaptics
         enableKeyPopups = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups)) ?? enableKeyPopups

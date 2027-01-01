@@ -170,6 +170,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let topBarView = KeyboardTopBarView()
     private let inputModeButton = UIButton(type: .system)
     private let keysSurface = KeyboardKeysSurface()
+    private let oneHandedExpandButton = UIButton(type: .system)
     // Drawers are most of the keyboard's views and memory, so each is built the first time it opens.
     private lazy var clipboardDrawer = install(ClipboardDrawerView()) { $0.delegate = self }
     private lazy var emojiDrawer = install(EmojiDrawerView()) { $0.delegate = self }
@@ -282,6 +283,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             newSettings.showCommaAndPeriod != settings.showCommaAndPeriod ||
             newSettings.showNumberRow != settings.showNumberRow ||
             newSettings.iPadFloatingMode != settings.iPadFloatingMode
+        if newSettings.oneHandedMode != settings.oneHandedMode {
+            laidOutSize = .zero
+        }
         settings = newSettings
         currentPage = startPage
         showingPredictions = false
@@ -491,6 +495,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         keysSurface.addSubview(backspaceScrubBar)
 
+        oneHandedExpandButton.isHidden = true
+        oneHandedExpandButton.accessibilityLabel = "Expand Keyboard"
+        oneHandedExpandButton.addAction(UIAction { [weak self] _ in
+            guard let self else { return }
+            self.settings.oneHandedMode = .center
+            SharedStore.shared.saveSettings(self.settings)
+            self.laidOutSize = .zero
+            self.layoutKeyFrames()
+            self.keysSurface.setNeedsLayout()
+        }, for: .touchUpInside)
+        sheetContainer.addSubview(oneHandedExpandButton)
+
         deletePreviewView.translatesAutoresizingMaskIntoConstraints = false
         deletePreviewView.isUserInteractionEnabled = false
         deletePreviewView.layer.cornerCurve = .continuous
@@ -655,11 +671,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         applySheetGeometry()
     }
 
+    private var activeOneHandedMode: OneHandedMode {
+        (!isRegularPad && traitCollection.verticalSizeClass != .compact) ? settings.oneHandedMode : .center
+    }
+
     private func applyTheme() {
         let dark = isDarkTheme
         view.overrideUserInterfaceStyle = dark ? .dark : .light
         floatingDragPill.backgroundColor = UIColor.label.withAlphaComponent(0.32)
         inputModeButton.tintColor = dark ? .white : .black
+        oneHandedExpandButton.tintColor = dark
+            ? UIColor.white.withAlphaComponent(0.46)
+            : UIColor.black.withAlphaComponent(0.34)
         if isFloatingPadMode {
             sheetContainer.backgroundColor = dark
                 ? UIColor(red: 0.08, green: 0.09, blue: 0.08, alpha: 0.62)
@@ -892,10 +915,35 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             : (useFullPadLayout ? 8.5 : (rowCount >= 5 ? 8.5 : 9.5))
         let safeLeft = sheetContainer.safeAreaInsets.left
         let safeRight = sheetContainer.safeAreaInsets.right
-        let usableWidth = bounds.width - safeLeft - safeRight - sidePadding * 2
+        let oneHanded = activeOneHandedMode
+        let gutterWidth: CGFloat = (oneHanded == .center) ? 0 : min(96, max(64, round(bounds.width * 0.21)))
+        let activeLeft = safeLeft + (oneHanded == .right ? gutterWidth : 0)
+        let activeRight = safeRight + (oneHanded == .left ? gutterWidth : 0)
+        let activeWidth = bounds.width - activeLeft - activeRight
+        let usableWidth = activeWidth - sidePadding * 2
         let rawRowHeight = floor((bounds.height - verticalGap * CGFloat(rowCount - 1) - 4) / CGFloat(rowCount))
         let maxRowHeight: CGFloat = useFullPadLayout ? 74.0 : 46.0
         let rowHeight = max(8.0, min(maxRowHeight, rawRowHeight))
+
+        if oneHanded == .center || drawerMode != .none {
+            oneHandedExpandButton.isHidden = true
+        } else {
+            let symbolName = (oneHanded == .right) ? "chevron.compact.left" : "chevron.compact.right"
+            let cfg = UIImage.SymbolConfiguration(pointSize: 38, weight: .regular)
+            oneHandedExpandButton.setImage(UIImage(systemName: symbolName, withConfiguration: cfg), for: .normal)
+            let gutterX: CGFloat = (oneHanded == .right) ? safeLeft : (bounds.width - safeRight - gutterWidth)
+            oneHandedExpandButton.frame = CGRect(
+                x: gutterX,
+                y: keysSurface.frame.minY,
+                width: gutterWidth,
+                height: keysSurface.bounds.height
+            )
+            oneHandedExpandButton.tintColor = isDarkTheme
+                ? UIColor.white.withAlphaComponent(0.46)
+                : UIColor.black.withAlphaComponent(0.34)
+            oneHandedExpandButton.isHidden = false
+            sheetContainer.bringSubviewToFront(oneHandedExpandButton)
+        }
 
         keyCentersByChar.removeAll(keepingCapacity: true)
         var letterWidthSum: CGFloat = 0
@@ -924,12 +972,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 rowTrailingInset = sidePadding
             }
 
-            let rowAvailableWidth = bounds.width - safeLeft - safeRight - rowLeadingInset - rowTrailingInset
+            let rowAvailableWidth = activeWidth - rowLeadingInset - rowTrailingInset
             let totalGaps = horizontalGap * CGFloat(max(0, specs.count - 1))
             let totalWeight = specs.reduce(0.0) { $0 + $1.widthWeight }
             let unitWidth = (rowAvailableWidth - totalGaps) / CGFloat(totalWeight)
 
-            var x = safeLeft + rowLeadingInset
+            var x = activeLeft + rowLeadingInset
             for (idx, keyView) in subviews.enumerated() {
                 let width = unitWidth * CGFloat(specs[idx].widthWeight)
                 keyView.frame = CGRect(x: x, y: 0, width: width, height: rowHeight)
@@ -975,10 +1023,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 hitMaxY = (rowView.frame.maxY + rowContainers[rowIdx + 1].frame.minY) * 0.5
             }
 
+            let outerMinX = activeLeft
+            let outerMaxX = activeLeft + activeWidth
             for (idx, keyView) in rowKeys.enumerated() {
                 let frame = keyView.frame
-                let hitMinX: CGFloat = (idx == 0) ? 0 : (rowKeys[idx - 1].frame.maxX + frame.minX) * 0.5
-                let hitMaxX: CGFloat = (idx == rowKeys.count - 1) ? bounds.width : (frame.maxX + rowKeys[idx + 1].frame.minX) * 0.5
+                let hitMinX: CGFloat = (idx == 0) ? outerMinX : (rowKeys[idx - 1].frame.maxX + frame.minX) * 0.5
+                let hitMaxX: CGFloat = (idx == rowKeys.count - 1) ? outerMaxX : (frame.maxX + rowKeys[idx + 1].frame.minX) * 0.5
                 cachedKeyRects.append(CGRect(
                     x: hitMinX,
                     y: hitMinY,
@@ -2526,6 +2576,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         drawerMode = (drawerMode == mode) ? .none : mode
         clipboardStatusMessage = nil
         keysSurface.isHidden = (drawerMode != .none)
+        if drawerMode != .none {
+            oneHandedExpandButton.isHidden = true
+        } else {
+            laidOutSize = .zero
+            keysSurface.setNeedsLayout()
+        }
         openDrawer?.isHidden = true
         switch drawerMode {
         case .none: openDrawer = nil
@@ -2798,6 +2854,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         SharedStore.shared.saveSettings(settings)
         applyHeightConstraint()
         rebuildKeys()
+    }
+
+    func settingsDrawerDidChangeOneHandedMode(_ mode: OneHandedMode) {
+        settings.oneHandedMode = mode
+        SharedStore.shared.saveSettings(settings)
+        laidOutSize = .zero
+        layoutKeyFrames()
+        keysSurface.setNeedsLayout()
     }
 
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool) {
