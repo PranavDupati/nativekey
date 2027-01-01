@@ -184,6 +184,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var heightConstraint: NSLayoutConstraint?
     private var topBarHeightConstraint: NSLayoutConstraint?
     private var topBarTopConstraint: NSLayoutConstraint?
+    private var keysBottomConstraint: NSLayoutConstraint?
     private var sheetLeadingConstraint: NSLayoutConstraint?
     private var sheetTrailingConstraint: NSLayoutConstraint?
     private var sheetWidthConstraint: NSLayoutConstraint?
@@ -499,6 +500,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         deletePreviewLabel.lineBreakMode = .byTruncatingHead
         deletePreviewView.addSubview(deletePreviewLabel)
 
+        let keysBottom = keysSurface.bottomAnchor.constraint(equalTo: sheetContainer.bottomAnchor, constant: -2)
+        keysBottomConstraint = keysBottom
         NSLayoutConstraint.activate([
             deletePreviewView.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor, constant: 12),
             deletePreviewView.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor, constant: -12),
@@ -512,7 +515,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             keysSurface.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor, constant: 2),
             keysSurface.leadingAnchor.constraint(equalTo: sheetContainer.leadingAnchor),
             keysSurface.trailingAnchor.constraint(equalTo: sheetContainer.trailingAnchor),
-            keysSurface.bottomAnchor.constraint(equalTo: sheetContainer.bottomAnchor, constant: -2)
+            keysBottom
         ])
     }
 
@@ -586,6 +589,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             sheetContainer.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             sheetContainer.clipsToBounds = true
             floatingDragHandle.isHidden = false
+            keysBottomConstraint?.constant = -15 // The handle must not cover the bottom of Space.
             if !settings.useNativeGlassEffect {
                 sheetGlassView?.removeFromSuperview()
                 sheetGlassView = nil
@@ -610,6 +614,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             sheetGlassView = nil
             sheetRimLayer.path = nil
             floatingDragHandle.isHidden = true
+            keysBottomConstraint?.constant = -2
         }
         sheetContainer.bringSubviewToFront(floatingDragHandle)
     }
@@ -629,8 +634,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         topBarTopConstraint?.constant = barVisible ? 4 : 2
 
         // A landscape iPhone is short, so use the system keyboard's compact height there.
-        // Wide iPads get taller keys, as on the system keyboard.
-        let baseHeight: CGFloat = isRegularPad ? (!useFullPadLayout ? 276 : view.bounds.width > 1000 ? 380 : 300) : (traitCollection.verticalSizeClass == .compact ? 206 : 254)
+        // Wide iPads get taller keys, as on the system keyboard. Floating adds room for its handle.
+        let baseHeight: CGFloat = isFloatingPadMode ? 267 : useFullPadLayout ? (view.bounds.width > 1000 ? 380 : 300) : (traitCollection.verticalSizeClass == .compact ? 206 : 254)
         let targetHeight: CGFloat = barVisible ? baseHeight : (baseHeight - 40)
         if let existing = heightConstraint {
             existing.constant = targetHeight
@@ -747,6 +752,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     /// Drops every in-flight touch and undoes its temporary visuals. Anything that discards sessions
     /// must come through here, or a delete slide leaves the top bar and Row 3 invisible.
     private func cancelActiveTouches() {
+        lastRollover = (nil, nil)
         cancelLongPress()
         stopBackspaceRepeat()
         hideCallout()
@@ -1075,7 +1081,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 // A pinch takes this one back.
                 switch existing.initialKey.spec.kind {
                 case .character, .comma, .period, .space:
-                    lastRollover = (existing, nil)
+                    lastRollover = (existing.mode == .pending ? existing : nil, nil)
                 case .backspace where isRegularPad && !existing.backspaceRepeatFired:
                     lastRollover = (existing, textDocumentProxy.documentContextBeforeInput?.last.map(String.init))
                 default:
@@ -1836,9 +1842,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
            before.hasSuffix(" "),
            let prev = before.dropLast().last, !prev.isWhitespace {
             autoSpaceContext = nil
-            replaceSuffix(" ", with: mark)
-            updateAutoCapitalization()
-            return
+            if replaceSuffix(" ", with: mark) {
+                updateAutoCapitalization()
+                return
+            }
         }
         autoSpaceContext = nil
         insertKeyText(mark)
@@ -1851,8 +1858,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
            now.timeIntervalSince(lastSpaceTapTime) < 0.6,
            let before = textDocumentProxy.documentContextBeforeInput,
            before.hasSuffix(" "),
-           let ending = before.dropLast().last, !ending.isWhitespace, !".,!?;:…".contains(ending) {
-            replaceSuffix(" ", with: ". ")
+           let ending = before.dropLast().last, !ending.isWhitespace, !".,!?;:…".contains(ending),
+           replaceSuffix(" ", with: ". ") {
             updateAutoCapitalization()
             return
         }
@@ -2059,12 +2066,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         for _ in 0..<count {
             textDocumentProxy.deleteBackward()
         }
-        if shadowDocumentID == state.documentID && shadowBefore.hasSuffix(deletedText) {
-            shadowBefore.removeLast(deletedText.count)
-        }
-        if let updated = editContext, updated.document == state.documentID {
+        if let document = state.documentID {
             historyTracker.recordDelete(deletedText)
-            historyContext = updated
+            expect(String(state.beforeText.dropLast(deletedText.count)), in: document)
         } else {
             resetEditingState()
         }
@@ -2381,10 +2385,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
               isFloatingPadMode ? gesture.scale > 1.25 : gesture.scale < 0.75 else { return }
         gesture.state = .cancelled
         // The second finger committed the key under the first one, if that finger is still down.
-        let rolledOver = lastRollover.session.map { activeSessions[$0.id] === $0 } == true
+        let (session, deleted) = lastRollover
+        let rolledOver = session.map { activeSessions[$0.id] === $0 } == true
         cancelActiveTouches()
         if rolledOver {
-            if let deleted = lastRollover.deleted { insertText(deleted) } else { performBackspace() }
+            if let deleted { insertText(deleted) } else { performBackspace() }
         }
         toggleFloating()
     }
@@ -2416,6 +2421,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     // MARK: - Drawers
     private func toggleDrawer(_ mode: DrawerMode) {
+        finishHeldCharacters()
         cancelActiveTouches()
         drawerMode = (drawerMode == mode) ? .none : mode
         clipboardStatusMessage = nil
@@ -2520,7 +2526,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     func topBarDidTapAction(_ action: TopBarAction) {
-        finishHeldCharacters()
         dismissAlternatives()
         if settings.enableHaptics {
             impactGenerator.impactOccurred(intensity: 0.45)
