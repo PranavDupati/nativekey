@@ -1371,7 +1371,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 startBackspaceRepeat(for: session.id)
 
             case .character, .comma, .period:
-                showCallout(for: key, showFlickHint: visibleFlickLabel(for: key.spec))
+                // Never flash a floating letter preview bubble on flick-enabled keys (e.g. 't' when flicking '5').
+                if visibleFlickLabel(for: key.spec) == nil {
+                    showCallout(for: key, showFlickHint: nil)
+                }
                 scheduleLongPress(for: session)
 
             case .space:
@@ -1596,7 +1599,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                         session.currentKey.setPressed(false)
                         session.currentKey = hovered
                         hovered.setPressed(true)
-                        showCallout(for: hovered, showFlickHint: visibleFlickLabel(for: hovered.spec))
+                        if visibleFlickLabel(for: hovered.spec) == nil {
+                            showCallout(for: hovered, showFlickHint: nil)
+                        } else {
+                            hideCallout()
+                        }
                         scheduleLongPress(for: session)
                     }
                 default:
@@ -3065,9 +3072,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func copyLocally(_ text: String) {
+        refreshFieldTraitsIfNeeded()
         UIPasteboard.general.setItems(
             [[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true]
         )
+        // Never persist copied text from sensitive fields (password/OTP/card) into history.
+        guard !cachedIsSensitiveField else {
+            clipboardStatusMessage = "Copied (not saved from sensitive field)."
+            return
+        }
         let saved = clipboardStore.add(text, sourceNote: "Copied")
         clipboardStatusMessage = saved ? "Copied to clipboard history." : "Copied. Clip may be too large or history is full."
     }
@@ -3107,7 +3120,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             return
         }
 
-        if let text = UIPasteboard.general.string, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let text = UIPasteboard.general.string,
+           text.utf8.count <= 64 * 1024,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let saved = clipboardStore.add(text, sourceNote: silent ? "ClipboardAuto" : "Clipboard")
             clipboardStatusMessage = silent ? nil : (saved
                 ? "Saved current clipboard locally."
@@ -3178,9 +3193,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 return
             }
             guard UIPasteboard.general.hasStrings,
-                  let text = UIPasteboard.general.string, !text.isEmpty,
-                  text.utf8.count <= 64 * 1024 else { return }
-            insertText(text)
+                  let rawText = UIPasteboard.general.string, !rawText.isEmpty,
+                  rawText.utf8.count <= 64 * 1024 else { return }
+            let sanitized = rawText.contains("\0") ? rawText.replacingOccurrences(of: "\0", with: "") : rawText
+            guard !sanitized.isEmpty else { return }
+            insertText(sanitized)
             refreshSuggestions()
             refreshTopBar()
         case .copy:

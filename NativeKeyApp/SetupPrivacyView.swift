@@ -1,7 +1,6 @@
 import SwiftUI
 
 struct SetupPrivacyView: View {
-    @EnvironmentObject private var viewModel: AppViewModel
     @State private var showResetConfirm = false
     @State private var showClearedBanner = false
 
@@ -76,8 +75,6 @@ struct SetupPrivacyView: View {
         ) {
             Button("Reset & Clear", role: .destructive) {
                 SharedStore.shared.clearAllData()
-                viewModel.settings = .default
-                viewModel.clipboardStore.clearAll()
                 showClearedBanner = true
             }
             Button("Cancel", role: .cancel) {}

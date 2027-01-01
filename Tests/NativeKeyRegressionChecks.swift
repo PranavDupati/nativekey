@@ -428,5 +428,33 @@ struct NativeKeyRegressionChecks {
         precondition(b.togglePin(clips[0]) && a.togglePin(clips[5]))
         a.clearAll()
         precondition(store.loadClipboardItems().isEmpty)
+
+        // Secret auto-capture filtering checks
+        precondition(ClipboardStore.looksLikeSecret("ghp_1234567890abcdef"))
+        precondition(ClipboardStore.looksLikeSecret("sk_live_abcdefghijkl"))
+        precondition(ClipboardStore.looksLikeSecret("-----BEGIN RSA PRIVATE KEY-----"))
+        precondition(ClipboardStore.looksLikeSecret("482910")) // 6-digit OTP
+        precondition(ClipboardStore.looksLikeSecret("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U"))
+        precondition(ClipboardStore.looksLikeSecret("postgres://admin:pass@db.example.com/prod"))
+        precondition(ClipboardStore.looksLikeSecret("4532 0151 1283 0366")) // Luhn-valid test PAN
+        precondition(!ClipboardStore.looksLikeSecret("Hey! Order #33337443612"))
+        precondition(!ClipboardStore.looksLikeSecret("Meeting at 3:30 PM in Room B"))
+        precondition(!ClipboardStore.looksLikeSecret("4532 0151 1283 0367")) // invalid Luhn
+        precondition(!a.add("482910", sourceNote: "ClipboardAuto"))
+        precondition(!a.add("hello\0world"))
+
+        // Settings sanitization & NaN/Inf clamping checks
+        var corrupt = KeyboardSettings()
+        corrupt.keyboardHeightScale = .nan
+        corrupt.numberRowHeightScale = 99.0
+        corrupt.hapticIntensity = -5.0
+        corrupt.sheetCornerRadius = .infinity
+        corrupt.maxClipboardItems = 9999
+        let sanitized = SharedStore.sanitize(corrupt)
+        precondition(sanitized.keyboardHeightScale == 1.0)
+        precondition(sanitized.numberRowHeightScale == 1.0)
+        precondition(sanitized.hapticIntensity == 0.15)
+        precondition(sanitized.sheetCornerRadius == 34.0)
+        precondition(sanitized.maxClipboardItems == 200)
     }
 }
