@@ -141,6 +141,7 @@ struct NativeKeyRegressionChecks {
         let suggestions = SuggestionEngine()
         for start in ["", "  ", "Hi.\n", "Done. ", "Done.  ", "Done. \"", "“"] { precondition(SuggestionEngine.startsSentence(after: start), start) }
         for middle in ["Done.", "don'", "said \"", "hi ", "Hi"] { precondition(!SuggestionEngine.startsSentence(after: middle), middle) }
+        for word in ["sooo", "loveee", "sanjay", "wyd", "hru", "tmr", "fiance"] { precondition(engine.correction(for: word) == nil, word) }
         engine.rememberWord("teh")
         engine.clearSessionIgnores()
         precondition(engine.correction(for: "teh") == "the", "one revert must not disable a common fix for good")

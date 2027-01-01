@@ -47,7 +47,7 @@ SOFTWARE.
 - **Open-source references**:
   - [FlorisBoard](https://github.com/florisboard/florisboard) (`StatisticalGlideTypingClassifier` — Apache License 2.0) for pruning, shape/location channel weighting, and endpoint emphasis design.
   - [Decode_Gesture_SHARK2_algo](https://github.com/Trisha11r/Decode_Gesture_SHARK2_algo) for classic SHARK2 pipeline reference (sampling, pruning, shape channel, location channel, integration).
-- **Frequency priors**: Top 10,000 entries of bundled `Shared/Resources/symspell_en_25k.txt` ([SymSpell](https://github.com/wolfgarbe/SymSpell), MIT License).
+- **Frequency priors**: Top 16,500 entries of bundled `Shared/Resources/symspell_en_25k.txt` ([SymSpell](https://github.com/wolfgarbe/SymSpell), MIT License).
 - **Implementation**: Clean-room offline Swift implementation in `Shared/Services/SwipeTypingEngine.swift` using `SIMD2<Float>` geometry, turning-point corner matching, and adaptive channel weighting.
 
 ## Touch Typing, Rollover & Dynamic Key-Target Resizing

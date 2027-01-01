@@ -309,12 +309,12 @@ public final class AutocorrectEngine: Sendable {
     }
 
     /// Persists a user-kept word (reverted autocorrect or quoted literal tap) locally across sessions.
+    /// A well-known typo is only kept for the session.
     public func rememberWord(_ word: String) {
         let lower = word.lowercased()
         guard lower.count >= 2 && lower.count <= 24,
               lower.allSatisfy({ $0.isLetter || $0 == "'" || $0 == "’" }) else { return }
         ignoredWordsInSession.withLock { _ = $0.insert(lower) }
-        // Backspacing over "the " once must not switch off "teh" for good.
         guard Self.commonFixes[lower] == nil else { return }
         let snapshot = learnedWords.withLock { set -> Set<String>? in
             guard set.insert(lower).inserted else { return nil }
@@ -407,6 +407,8 @@ public final class AutocorrectEngine: Sendable {
         let byteCount = lower.utf8.count
         // Leave apostrophes and short abbreviations intact after exact contraction fixes.
         guard byteCount >= 3, !lower.utf8.contains(39) else { return nil }
+        // Three identical letters at the end are deliberate stretching ("sooo"), not a typo of "solo".
+        if Set(lower.utf8.suffix(3)).count == 1 { return nil }
 
         // Stack-copy lowercase bytes once for zero-allocation hashing & edit-distance scoring.
         return withUnsafeTemporaryAllocation(of: UInt8.self, capacity: max(24, byteCount)) { (inputBuf) -> String? in
@@ -434,7 +436,7 @@ public final class AutocorrectEngine: Sendable {
                 maxAllowedCost = len <= 4 ? 0.88 : 1.15
                 allowEdit2 = false
             case .balanced:
-                maxAllowedCost = len <= 4 ? 1.10 : 1.65
+                maxAllowedCost = len <= 4 ? 1.04 : 1.65 // Just under swapping in a far key (1.05).
                 allowEdit2 = false
             case .aggressive:
                 maxAllowedCost = len <= 4 ? 1.48 : 2.15
@@ -537,9 +539,10 @@ public final class AutocorrectEngine: Sendable {
                 //     Skips capitalized proper names so words like "Sanand" or "Pranav" are never mangled.
                 if bestIdx < 0, len >= 6, len <= 16, (intensity == .balanced || intensity == .aggressive),
                    rawWord.first?.isUppercase != true,
-                   let firstByte = inputPtr.baseAddress?[0], !isProtected(rawWord) {
+                   let firstByte = inputPtr.baseAddress?[0] {
                     let scanLimit = min(offsets.count, 6_000)
-                    let fuzzyCap: Float = intensity == .aggressive ? 2.55 : 2.35
+                    // Below 2.1, so two far keys never pass: "sanjay" is not "santa".
+                    let fuzzyCap: Float = intensity == .aggressive ? 2.55 : min(2.0, Float(len) * 0.28)
                     for idx in 0..<scanLimit {
                         guard freqBoosts[idx] >= 0 else { continue }
                         let candLen = Int(lengths[idx])
@@ -837,7 +840,8 @@ public final class AutocorrectEngine: Sendable {
     /// Common texting abbreviations & slang that must never be mangled by autocorrect.
     private static let protectedSlang: Set<String> = [
         "idk", "btw", "tbh", "fyi", "imo", "imho", "rn", "omg", "brb", "gtg",
-        "plz", "pls", "ngl", "smh", "irl", "thx", "tysm", "lmk", "ttyl", "wya"
+        "plz", "pls", "ngl", "smh", "irl", "thx", "tysm", "lmk", "ttyl", "wya",
+        "wyd", "hru", "tmr", "hmu", "abt", "bcs", "tbf", "idgaf", "highkey"
     ]
 
     /// Contractions without their apostrophe that are also ordinary words.
@@ -942,6 +946,7 @@ public final class AutocorrectEngine: Sendable {
         "gif", "gifs", "lmfao", "rofl", "smh", "ngl", "nvm", "irl", "dms", "fomo", "yolo", "sus", "bff", "bae", "meh",
         "cuz", "bruh", "vibing", "pls", "ppl", "msg", "vid", "vids", "omfg", "idc", "ily", "hbu", "hmu", "imho", "afk",
         "ofc", "obv", "rly", "okey", "geez", "jeez", "phew", "imma", "finna", "tryna", "lotta", "coulda", "woulda",
-        "shoulda", "bougie", "crypto", "stoked", "hyped", "wifey", "haha", "yikes", "argh", "grr", "shh", "psst"
+        "shoulda", "bougie", "crypto", "stoked", "hyped", "wifey", "haha", "yikes", "argh", "grr", "shh", "psst",
+        "fiance", "fiancee", "vlogger", "vlog", "airpod", "ebike", "tshirt", "tshirts"
     ]
 }

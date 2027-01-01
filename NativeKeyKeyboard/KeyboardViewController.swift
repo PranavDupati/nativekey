@@ -1383,6 +1383,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
 
         case .pending:
+            // Neighbouring keys are closer than the swipe threshold, so these two words are decided here.
+            if currentPage == .letters, CACurrentMediaTime() - session.startTime >= 0.13,
+               hypot(point.x - session.startPoint.x, point.y - session.startPoint.y) >= averageLetterKeyWidth * 0.9,
+               case .character(let a) = session.initialKey.spec.kind, case .character(let b) = session.currentKey.spec.kind,
+               ["we", "as"].contains((a + b).lowercased()),
+               finishSwipeGesture(points: session.points + [point]) { break }
             commitTap(for: session)
         }
     }
@@ -1428,7 +1434,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func commitTap(for session: TouchSession) {
         let key = session.currentKey
-        swipedWord = nil
+        if key.spec.kind != .shift {
+            // A letter tapped right after a swiped word starts a new word.
+            if let word = swipedWord, case .character(let text) = key.spec.kind, text.first?.isLetter == true,
+               textDocumentProxy.documentContextBeforeInput?.hasSuffix(word) == true {
+                insertText(" ")
+            }
+            swipedWord = nil
+        }
         // Only two Shift taps in a row mean Caps Lock, not Shift, letter, Shift.
         if key.spec.kind != .shift { lastShiftTapTime = .distantPast }
         switch key.spec.kind {
@@ -1479,7 +1492,12 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func insertKeyText(_ text: String) {
         // `insertPunctuation` clears the context before it comes back here.
         if autoSpaceContext != nil, ".,?!".contains(text) { return insertPunctuation(text) }
-        if ".,?!;:)…\n".contains(text), applyPendingAutocorrect(trailing: text) { return }
+        if text == "\n" {
+            // Chat and search fields send on exactly "\n", so it must not arrive glued to a correction.
+            _ = applyPendingAutocorrect(trailing: "")
+        } else if ".,?!;:)…".contains(text), applyPendingAutocorrect(trailing: text) {
+            return
+        }
         insertText(text)
     }
 
@@ -1571,25 +1589,28 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     @discardableResult
     private func finishSwipeGesture(points: [CGPoint]) -> Bool {
         let maxCount = useFullPadLayout ? 5 : 3
-        let candidates = SwipeTypingEngine.shared.decode(
+        let decoded = SwipeTypingEngine.shared.decode(
             path: points,
             keyCenters: keyCentersByChar,
             keyWidth: averageLetterKeyWidth,
             maxResults: maxCount
-        ).map { word -> String in
-            if shiftState == .capsLocked { return word.uppercased() }
-            if shiftState == .shifted { return word.prefix(1).uppercased() + word.dropFirst() }
-            return word
-        }
-        guard let word = candidates.first else {
-            return false
-        }
+        )
+        guard !decoded.isEmpty else { return false }
 
         // Insert leading space automatically when continuing after a word, correcting that word first.
         let docID = safeDocumentID(of: textDocumentProxy)
         let hostBefore = textDocumentProxy.documentContextBeforeInput
         let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (docID != nil && shadowDocumentID == docID ? shadowBefore : "")
-        let needsSpace = needsSpaceBeforeWord(in: before) && !applyPendingAutocorrect(trailing: " ")
+        let wantsSpace = needsSpaceBeforeWord(in: before)
+        // Capitalise as if that space were already there, or a sentence swiped after "." starts small.
+        if wantsSpace { updateAutoCapitalization(usingBefore: before + " ") }
+        let candidates = decoded.map { word -> String in
+            if shiftState == .capsLocked { return word.uppercased() }
+            if shiftState == .shifted { return word.prefix(1).uppercased() + word.dropFirst() }
+            return word
+        }
+        let word = candidates[0]
+        let needsSpace = wantsSpace && !applyPendingAutocorrect(trailing: " ")
         insertText((needsSpace ? " " : "") + word)
         swipedWord = word
         suggestionContext = historyContext

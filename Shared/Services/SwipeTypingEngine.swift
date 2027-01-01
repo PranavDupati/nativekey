@@ -9,7 +9,7 @@ import simd
 ///   Per-Ola Kristensson & Shumin Zhai, ACM UIST 2004) — Shape Channel + Location Channel + Gaussian integration
 /// - **FlorisBoard** (`https://github.com/florisboard/florisboard`, Apache-2.0) — conceptual reference for
 ///   `StatisticalGlideTypingClassifier` pruning, endpoint weighting, and spatial normalization
-/// - **SymSpell** (`https://github.com/wolfgarbe/SymSpell`, MIT) — top 10,000 real English frequency priors
+/// - **SymSpell** (`https://github.com/wolfgarbe/SymSpell`, MIT) — top 16,500 real English frequency priors
 ///   from the already-bundled `Shared/Resources/symspell_en_25k.txt` (zero extra disk bloat!)
 ///
 /// Engineered for Apple silicon & iOS keyboard extensions:
@@ -17,7 +17,7 @@ import simd
 /// - Uses flat 26-slot `a...z` key-center lookup (zero Dictionary hashing per letter in hot loops)
 /// - Combines scale/translation-invariant Shape Channel, endpoint/curvature-weighted Location Channel,
 ///   corner/turning-point bonus, path-length consistency, and real corpus log-frequency priors
-/// - Reuses scratch buffers for near-zero per-swipe heap allocation (~1–3 ms for 10,000+ words)
+/// - Reuses scratch buffers for near-zero per-swipe heap allocation (~1–3 ms for 16,500 words)
 public final class SwipeTypingEngine: Sendable {
     public static let shared = SwipeTypingEngine()
 
@@ -101,7 +101,7 @@ public final class SwipeTypingEngine: Sendable {
             ))
         }
 
-        // 1. Top 10,000 real English words from the bundled SymSpell dictionary (MIT), plus any curated word
+        // 1. Top 16,500 real English words from the bundled SymSpell dictionary (MIT), plus any curated word
         //    ranked lower. Curated words use their real frequency too, or "shout" would beat "shot".
         let curated = Self.uniqueLexiconWords
         let curatedForms = Dictionary(curated.map { ($0.lowercased(), $0) }, uniquingKeysWith: { first, _ in first })
@@ -113,7 +113,7 @@ public final class SwipeTypingEngine: Sendable {
                 var pos = (total >= 3 && base[0] == 0xEF && base[1] == 0xBB && base[2] == 0xBF) ? 3 : 0
                 var maxFreqLog: Float = 0
                 var loadedCount = 0
-                let limit = 10_000
+                let limit = 16_500
                 var wordBytes: [UInt8] = []
                 wordBytes.reserveCapacity(24)
 
