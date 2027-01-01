@@ -15,8 +15,7 @@ struct TypingSettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            Form {
+        Form {
                 Section {
                     Picker("Intensity", selection: intensityBinding) {
                         ForEach(AutocorrectIntensity.allCases) { level in
@@ -63,7 +62,6 @@ struct TypingSettingsView: View {
                     }
                 }
             }
-            .navigationTitle("Settings")
-        }
+            .navigationTitle("Typing")
     }
 }

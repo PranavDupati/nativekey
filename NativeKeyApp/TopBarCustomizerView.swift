@@ -11,8 +11,7 @@ struct TopBarCustomizerView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        List {
                 Section {
                     Toggle("Show Top Bar", isOn: $viewModel.settings.showTopBar)
                     Picker("Mode", selection: $viewModel.settings.topBarMode) {
@@ -110,7 +109,6 @@ struct TopBarCustomizerView: View {
             .toolbar {
                 EditButton()
             }
-        }
     }
 
     private enum Side { case left, right }

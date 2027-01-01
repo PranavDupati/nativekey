@@ -20,8 +20,7 @@ struct ClipboardHistoryView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List {
+        List {
                 Section("Add or Capture") {
                     HStack {
                         TextField("Add a snippet or note…", text: $newSnippet)
@@ -114,6 +113,5 @@ struct ClipboardHistoryView: View {
                     }
                 }
             }
-        }
     }
 }

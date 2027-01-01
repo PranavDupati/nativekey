@@ -4,31 +4,24 @@ struct ContentView: View {
     @EnvironmentObject private var viewModel: AppViewModel
 
     var body: some View {
-        TabView {
+        TabView(selection: $viewModel.selectedTab) {
+            HomeView()
+                .tabItem {
+                    Label("Home", systemImage: "house")
+                }
+                .tag(AppTab.home)
+
             LiveTestView()
                 .tabItem {
                     Label("Try", systemImage: "keyboard")
                 }
+                .tag(AppTab.tryKeyboard)
 
-            TopBarCustomizerView()
-                .tabItem {
-                    Label("Top Bar", systemImage: "slider.horizontal.3")
-                }
-
-            ClipboardHistoryView(clipboardStore: viewModel.clipboardStore)
-                .tabItem {
-                    Label("Clipboard", systemImage: "doc.on.clipboard")
-                }
-
-            TypingSettingsView()
+            AppSettingsView()
                 .tabItem {
                     Label("Settings", systemImage: "gearshape")
                 }
-
-            SetupPrivacyView()
-                .tabItem {
-                    Label("Privacy", systemImage: "lock.shield")
-                }
+                .tag(AppTab.settings)
         }
     }
 }

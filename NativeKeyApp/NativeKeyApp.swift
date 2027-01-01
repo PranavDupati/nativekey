@@ -1,6 +1,12 @@
 import SwiftUI
 import Combine
 
+enum AppTab: Hashable {
+    case home
+    case tryKeyboard
+    case settings
+}
+
 @main
 struct NativeKeyApp: App {
     @StateObject private var viewModel = AppViewModel()
@@ -15,6 +21,8 @@ struct NativeKeyApp: App {
 
 @MainActor
 final class AppViewModel: ObservableObject {
+    @Published var selectedTab: AppTab = .home
+    @Published var preferLiveKeyboardTest: Bool = false
     @Published var settings: KeyboardSettings {
         didSet {
             SharedStore.shared.saveSettings(settings)
@@ -27,5 +35,10 @@ final class AppViewModel: ObservableObject {
         self.settings = SharedStore.shared.loadSettings()
         let store = ClipboardStore()
         self.clipboardStore = store
+    }
+
+    func openLiveTest() {
+        preferLiveKeyboardTest = true
+        selectedTab = .tryKeyboard
     }
 }
