@@ -16,6 +16,7 @@ protocol SettingsDrawerDelegate: AnyObject {
     func settingsDrawerDidToggleKeyPopups(_ enabled: Bool)
     func settingsDrawerDidToggleHaptics(_ enabled: Bool)
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool)
+    func settingsDrawerDidToggleNumberRow(_ enabled: Bool)
     func settingsDrawerDidToggleKeyFlicks(_ enabled: Bool)
     func settingsDrawerDidToggleSymbolFlickHints(_ enabled: Bool)
     func settingsDrawerDidToggleShowTopBar(_ enabled: Bool)
@@ -54,6 +55,7 @@ final class SettingsDrawerView: UIView {
     private let hapticsSwitch = UISwitch()
     private let keyFlicksSwitch = UISwitch()
     private let symbolHintsSwitch = UISwitch()
+    private let numberRowSwitch = UISwitch()
     private let commaPeriodSwitch = UISwitch()
 
     // Top Bar tab
@@ -205,6 +207,10 @@ final class SettingsDrawerView: UIView {
             ("Dedicated , and . Keys", commaPeriodSwitch, { [weak self] in
                 guard let self else { return }
                 self.delegate?.settingsDrawerDidToggleCommaAndPeriod(self.commaPeriodSwitch.isOn)
+            }),
+            ("Number Row", numberRowSwitch, { [weak self] in
+                guard let self else { return }
+                self.delegate?.settingsDrawerDidToggleNumberRow(self.numberRowSwitch.isOn)
             })
         ]
         for (title, toggle, handler) in toggleItems {
@@ -381,6 +387,7 @@ final class SettingsDrawerView: UIView {
         keyFlicksSwitch.isOn = settings.enableKeyFlicks
         symbolHintsSwitch.isOn = settings.showSymbolFlickHints
         bubbleBarSwitch.isOn = settings.bubbleTopBarActions
+        numberRowSwitch.isOn = settings.showNumberRow
         commaPeriodSwitch.isOn = settings.showCommaAndPeriod
 
         for entry in shortcutControls {

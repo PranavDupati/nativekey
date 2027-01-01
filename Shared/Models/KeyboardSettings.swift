@@ -34,6 +34,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
     public var rightPinnedActions: [TopBarAction] = [.undo, .settings]
     public var appearance: KeyboardAppearancePreference = .system
     public var showCommaAndPeriod: Bool = true
+    public var showNumberRow: Bool = true
     public var iPadFloatingMode: Bool = false
     public var enableHaptics: Bool = true
     public var enableKeyPopups: Bool = true
@@ -76,6 +77,7 @@ public struct KeyboardSettings: Codable, Equatable, Sendable {
         rightPinnedActions = (try? values.decodeIfPresent([TopBarAction].self, forKey: .rightPinnedActions)) ?? rightPinnedActions
         appearance = (try? values.decodeIfPresent(KeyboardAppearancePreference.self, forKey: .appearance)) ?? appearance
         showCommaAndPeriod = (try? values.decodeIfPresent(Bool.self, forKey: .showCommaAndPeriod)) ?? showCommaAndPeriod
+        showNumberRow = (try? values.decodeIfPresent(Bool.self, forKey: .showNumberRow)) ?? showNumberRow
         iPadFloatingMode = (try? values.decodeIfPresent(Bool.self, forKey: .iPadFloatingMode)) ?? iPadFloatingMode
         enableHaptics = (try? values.decodeIfPresent(Bool.self, forKey: .enableHaptics)) ?? enableHaptics
         enableKeyPopups = (try? values.decodeIfPresent(Bool.self, forKey: .enableKeyPopups)) ?? enableKeyPopups

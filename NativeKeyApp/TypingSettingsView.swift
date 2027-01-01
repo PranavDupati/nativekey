@@ -42,6 +42,7 @@ struct TypingSettingsView: View {
                     Toggle("Double-Space Inserts Period", isOn: $viewModel.settings.doubleSpacePeriod)
                     Toggle("Pull-Down Key Flicks", isOn: $viewModel.settings.enableKeyFlicks)
                     Toggle("Show Symbol Flick Hints", isOn: $viewModel.settings.showSymbolFlickHints)
+                    Toggle("Dedicated Number Row", isOn: $viewModel.settings.showNumberRow)
                     Toggle("Dedicated Comma (,) & Period (.) Keys", isOn: $viewModel.settings.showCommaAndPeriod)
                 }
 

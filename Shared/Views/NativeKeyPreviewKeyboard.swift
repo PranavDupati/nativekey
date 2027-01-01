@@ -336,6 +336,7 @@ public struct NativeKeyPreviewKeyboard: View {
                     for: currentPage,
                     shiftState: shiftState,
                     showCommaAndPeriod: settings.showCommaAndPeriod,
+                    showNumberRow: settings.showNumberRow,
                     returnLabel: "Search",
                     returnSystemImage: returnKeySymbol
                 )
@@ -343,6 +344,7 @@ public struct NativeKeyPreviewKeyboard: View {
                     for: currentPage,
                     shiftState: shiftState,
                     showCommaAndPeriod: settings.showCommaAndPeriod,
+                    showNumberRow: settings.showNumberRow,
                     returnLabel: "Search",
                     returnSystemImage: returnKeySymbol
                 )
@@ -353,17 +355,18 @@ public struct NativeKeyPreviewKeyboard: View {
             let rowHeight = (geo.size.height - vGap * CGFloat(rows.count - 1) - 4) / CGFloat(rows.count)
             let usableWidth = geo.size.width - sidePadding * 2
 
+            let homeRowIdx = (currentPage == .letters && settings.showNumberRow) ? 2 : 1
             VStack(spacing: vGap) {
                 ForEach(Array(rows.enumerated()), id: \.offset) { rowIdx, row in
                     let leadingInset: CGFloat = {
                         if useFullPad {
-                            return (currentPage == .letters && rowIdx == 1) ? sidePadding + 28 : sidePadding
+                            return (currentPage == .letters && rowIdx == homeRowIdx) ? sidePadding + 28 : sidePadding
                         }
-                        return (currentPage == .letters && rowIdx == 1) ? sidePadding + (usableWidth / 10.0) * 0.48 : sidePadding
+                        return (currentPage == .letters && rowIdx == homeRowIdx) ? sidePadding + (usableWidth / 10.0) * 0.48 : sidePadding
                     }()
                     let trailingInset: CGFloat = {
                         if useFullPad { return sidePadding }
-                        return (currentPage == .letters && rowIdx == 1) ? sidePadding + (usableWidth / 10.0) * 0.48 : sidePadding
+                        return (currentPage == .letters && rowIdx == homeRowIdx) ? sidePadding + (usableWidth / 10.0) * 0.48 : sidePadding
                     }()
 
                     let rowWidth = geo.size.width - leadingInset - trailingInset

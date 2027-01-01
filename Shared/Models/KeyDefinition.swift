@@ -111,6 +111,7 @@ public enum KeyboardLayoutData {
         for page: KeyboardPage,
         shiftState: ShiftState,
         showCommaAndPeriod: Bool,
+        showNumberRow: Bool = false,
         returnLabel: String = "Search",
         returnSystemImage: String? = "magnifyingglass"
     ) -> [[KeySpec]] {
@@ -118,6 +119,7 @@ public enum KeyboardLayoutData {
 
         switch page {
         case .letters:
+            let numRow = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
             let r1 = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"].map { charKey($0, upper: isUpper, includeFlick: true) }
             let r2 = ["a", "s", "d", "f", "g", "h", "j", "k", "l"].map { charKey($0, upper: isUpper, includeFlick: true) }
             let shiftIcon = shiftSymbol(for: shiftState)
@@ -134,7 +136,7 @@ public enum KeyboardLayoutData {
                 returnLabel: returnLabel,
                 returnSystemImage: returnSystemImage
             )
-            return [r1, r2, r3, r4]
+            return showNumberRow ? [numRow, r1, r2, r3, r4] : [r1, r2, r3, r4]
 
         case .numbers:
             let r1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
@@ -179,6 +181,7 @@ public enum KeyboardLayoutData {
         for page: KeyboardPage,
         shiftState: ShiftState,
         showCommaAndPeriod: Bool,
+        showNumberRow: Bool = false,
         returnLabel: String = "Search",
         returnSystemImage: String? = "magnifyingglass"
     ) -> [[KeySpec]] {
@@ -187,6 +190,7 @@ public enum KeyboardLayoutData {
 
         switch page {
         case .letters:
+            let numRow = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }
             // Row 1: Q(1)..P(0) + Delete (matches exact iPad screenshot!)
             var r1 = ["q", "w", "e", "r", "t", "y", "u", "i", "o", "p"].map { charKey($0, upper: isUpper, includeFlick: true) }
             r1.append(KeySpec(id: "backspace", kind: .backspace, label: "", systemImage: "delete.left", widthWeight: 1.18, isSecondary: true))
@@ -221,7 +225,7 @@ public enum KeyboardLayoutData {
                 KeySpec(id: "dismiss", kind: .dismiss, label: "", systemImage: "keyboard.chevron.compact.down", widthWeight: 1.4, isSecondary: true)
             ]
 
-            return [r1, r2, r3, r4]
+            return showNumberRow ? [numRow, r1, r2, r3, r4] : [r1, r2, r3, r4]
 
         case .numbers:
             var r1 = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"].map { charKey($0, upper: false, includeFlick: false) }

@@ -280,6 +280,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let startPage: KeyboardPage = textDocumentProxy.keyboardType == .numbersAndPunctuation ? .numbers : .letters
         let needsRebuild = keyViews.isEmpty || currentPage != startPage ||
             newSettings.showCommaAndPeriod != settings.showCommaAndPeriod ||
+            newSettings.showNumberRow != settings.showNumberRow ||
             newSettings.iPadFloatingMode != settings.iPadFloatingMode
         settings = newSettings
         currentPage = startPage
@@ -640,7 +641,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         // A landscape iPhone is short, so use the system keyboard's compact height there.
         // Wide iPads get taller keys, as on the system keyboard. Floating adds room for its handle.
-        let baseHeight: CGFloat = isFloatingPadMode ? 267 : useFullPadLayout ? (view.bounds.width > 1000 ? 380 : 300) : (traitCollection.verticalSizeClass == .compact ? 206 : 254)
+        let extraNumberRow: CGFloat = settings.showNumberRow ? (traitCollection.verticalSizeClass == .compact ? 40 : (useFullPadLayout ? 56 : 55)) : 0
+        let baseHeight: CGFloat = (isFloatingPadMode ? 267 : useFullPadLayout ? (view.bounds.width > 1000 ? 380 : 300) : (traitCollection.verticalSizeClass == .compact ? 206 : 254)) + extraNumberRow
         let targetHeight: CGFloat = barVisible ? baseHeight : (baseHeight - 40)
         if let existing = heightConstraint {
             existing.constant = targetHeight
@@ -733,6 +735,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                 for: currentPage,
                 shiftState: shiftState,
                 showCommaAndPeriod: settings.showCommaAndPeriod,
+                showNumberRow: settings.showNumberRow,
                 returnLabel: ret.label,
                 returnSystemImage: ret.image
             )
@@ -741,6 +744,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             for: currentPage,
             shiftState: shiftState,
             showCommaAndPeriod: settings.showCommaAndPeriod,
+            showNumberRow: settings.showNumberRow,
             returnLabel: ret.label,
             returnSystemImage: ret.image
         )
@@ -748,8 +752,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func visibleFlickLabel(for spec: KeySpec) -> String? {
         guard settings.enableKeyFlicks, let flick = spec.flickLabel else { return nil }
-        if !settings.showSymbolFlickHints {
-            guard flick.count == 1, let ch = flick.first, ch.isNumber else { return nil }
+        let isDigitFlick = flick.count == 1 && (flick.first?.isNumber == true)
+        // With a dedicated top number row, omit redundant 1–0 micro-labels on Q–P.
+        if settings.showNumberRow && isDigitFlick {
+            return nil
+        }
+        if !settings.showSymbolFlickHints && !isDigitFlick {
+            return nil
         }
         return flick
     }
@@ -880,7 +889,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let horizontalGap: CGFloat = useFullPadLayout ? 7.5 : 5.5
         let verticalGap: CGFloat = bounds.height < 180
             ? min(7.0, bounds.height * 0.045)
-            : (useFullPadLayout ? 8.5 : 9.5)
+            : (useFullPadLayout ? 8.5 : (rowCount >= 5 ? 8.5 : 9.5))
         let safeLeft = sheetContainer.safeAreaInsets.left
         let safeRight = sheetContainer.safeAreaInsets.right
         let usableWidth = bounds.width - safeLeft - safeRight - sidePadding * 2
@@ -900,12 +909,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let specs = builtRows[rowIdx]
             let subviews = rowView.subviews.compactMap { $0 as? KeyboardGlassKeyView }
 
+            let homeRowIdx = (currentPage == .letters && settings.showNumberRow) ? 2 : 1
             let rowLeadingInset: CGFloat
             let rowTrailingInset: CGFloat
             if useFullPadLayout {
-                rowLeadingInset = (currentPage == .letters && rowIdx == 1) ? sidePadding + 28 : sidePadding
+                rowLeadingInset = (currentPage == .letters && rowIdx == homeRowIdx) ? sidePadding + 28 : sidePadding
                 rowTrailingInset = sidePadding
-            } else if currentPage == .letters && rowIdx == 1 {
+            } else if currentPage == .letters && rowIdx == homeRowIdx {
                 let inset = sidePadding + (usableWidth / 10.0) * 0.48
                 rowLeadingInset = inset
                 rowTrailingInset = inset
@@ -1229,7 +1239,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
             // Record full coalesced 240 Hz ProMotion samples while moving on letters so SHARK2
             // receives silky, corner-accurate swipe curves even during rapid drags.
-            if currentPage == .letters, case .character = session.initialKey.spec.kind {
+            if currentPage == .letters, case .character(let initCh) = session.initialKey.spec.kind, initCh.first?.isLetter == true {
                 let samples = event?.coalescedTouches(for: touch) ?? [touch]
                 for sample in samples {
                     let sPt = sample.location(in: keysSurface)
@@ -1260,7 +1270,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let hoveredKey = nearestKey(to: point)
             let crossedOtherKey = (hoveredKey != nil && hoveredKey !== session.initialKey)
 
-            if currentPage == .letters, case .character = session.initialKey.spec.kind {
+            if currentPage == .letters, case .character(let initCh) = session.initialKey.spec.kind, initCh.first?.isLetter == true {
                 let elapsed = CACurrentMediaTime() - session.startTime
                 let movedLaterally = abs(dx) > flickMaxLateral
                 let droppedPastRow = dy > flickMaxDrop
@@ -2780,6 +2790,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidToggleCommaAndPeriod(_ enabled: Bool) {
         settings.showCommaAndPeriod = enabled
         SharedStore.shared.saveSettings(settings)
+        rebuildKeys()
+    }
+
+    func settingsDrawerDidToggleNumberRow(_ enabled: Bool) {
+        settings.showNumberRow = enabled
+        SharedStore.shared.saveSettings(settings)
+        applyHeightConstraint()
         rebuildKeys()
     }
 
