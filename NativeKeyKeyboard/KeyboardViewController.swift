@@ -74,6 +74,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let stops: [Int]
         let row: UIView
         var selectedStopIndex: Int = 0
+        var didSelect = false
         var selectedDeleteCount: Int {
             guard selectedStopIndex >= 0 && selectedStopIndex < stops.count else { return 0 }
             return stops[selectedStopIndex]
@@ -128,11 +129,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var typedWordDocument: UUID?
     private var pendingAutocorrect: (original: String, corrected: String)?
     private var lastAutocorrect: (original: String, corrected: String, trailing: String)?
-    // Keep only in-memory fingerprints of the host's visible context.
+    /// The host's visible text around the caret, kept in memory only.
     private struct EditContext: Equatable {
         let document: UUID
-        let before: Int
+        let before: String
         let after: Int?
+
+        /// Hosts report different amounts of text before the caret, and the fast path keeps 80 characters,
+        /// so compare the part both sides have.
+        static func == (a: Self, b: Self) -> Bool {
+            a.document == b.document && a.after == b.after && a.before.isEmpty == b.before.isEmpty &&
+                (a.before.hasSuffix(b.before) || b.before.hasSuffix(a.before))
+        }
     }
 
     private var historyContext: EditContext?
@@ -158,9 +166,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let topBarView = KeyboardTopBarView()
     private let inputModeButton = UIButton(type: .system)
     private let keysSurface = KeyboardKeysSurface()
-    private let clipboardDrawer = ClipboardDrawerView()
-    private let emojiDrawer = EmojiDrawerView()
-    private let settingsDrawer = SettingsDrawerView()
+    // Drawers are most of the keyboard's views and memory, so each is built the first time it opens.
+    private lazy var clipboardDrawer = install(ClipboardDrawerView()) { $0.delegate = self }
+    private lazy var emojiDrawer = install(EmojiDrawerView()) { $0.delegate = self }
+    private lazy var settingsDrawer = install(SettingsDrawerView()) { $0.delegate = self }
+    private var openDrawer: UIView?
     private let backspaceScrubBar = BackspaceScrubBarView()
     private let deletePreviewView = UIView()
     private let deletePreviewLabel = UILabel()
@@ -183,6 +193,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private var cachedKeyLetterIndices: [Int] = []
     private var shadowBefore: String = ""
     private var shadowDocumentID: UUID?
+    private var shadowAfter: Int?
     private var keyCentersByChar: [Character: CGPoint] = [:]
     private var averageLetterKeyWidth: CGFloat = 34
     private var rowContainers: [UIView] = []
@@ -199,7 +210,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private let keyCalloutLabel = UILabel()
     private let keyCalloutSubLabel = UILabel()
     private var alternatePopupView: UIView?
-    private var alternateButtons: [UIButton] = []
+    private var alternateLabels: [UILabel] = []
     private var highlightedAlternate: Int?
     private weak var calloutKey: KeyboardGlassKeyView?
     private var shownReturnLabel: String?
@@ -224,7 +235,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         setupSheet()
         setupTopBar()
         setupKeysSurface()
-        setupDrawers()
         setupCallout()
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (controller: KeyboardViewController, _) in
@@ -248,11 +258,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
 
         ensureSettingsActionAccessible(&settings)
-        applyHeightConstraint()
-        applyTheme()
-        rebuildKeys()
-        updateAutoCapitalization()
-        refreshTopBar()
+        applyHeightConstraint() // `viewWillAppear` themes and builds the keys once the field is known.
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -516,38 +522,18 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         ])
     }
 
-    private func setupDrawers() {
-        clipboardDrawer.translatesAutoresizingMaskIntoConstraints = false
-        clipboardDrawer.delegate = self
-        clipboardDrawer.isHidden = true
-        sheetContainer.addSubview(clipboardDrawer)
-
-        emojiDrawer.translatesAutoresizingMaskIntoConstraints = false
-        emojiDrawer.delegate = self
-        emojiDrawer.isHidden = true
-        sheetContainer.addSubview(emojiDrawer)
-
-        settingsDrawer.translatesAutoresizingMaskIntoConstraints = false
-        settingsDrawer.delegate = self
-        settingsDrawer.isHidden = true
-        sheetContainer.addSubview(settingsDrawer)
-
+    private func install<Drawer: UIView>(_ drawer: Drawer, setDelegate: (Drawer) -> Void) -> Drawer {
+        setDelegate(drawer)
+        drawer.translatesAutoresizingMaskIntoConstraints = false
+        drawer.isHidden = true
+        sheetContainer.insertSubview(drawer, belowSubview: floatingDragHandle)
         NSLayoutConstraint.activate([
-            clipboardDrawer.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor),
-            clipboardDrawer.leadingAnchor.constraint(equalTo: topBarContainer.leadingAnchor),
-            clipboardDrawer.trailingAnchor.constraint(equalTo: topBarContainer.trailingAnchor),
-            clipboardDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor),
-
-            emojiDrawer.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor),
-            emojiDrawer.leadingAnchor.constraint(equalTo: topBarContainer.leadingAnchor),
-            emojiDrawer.trailingAnchor.constraint(equalTo: topBarContainer.trailingAnchor),
-            emojiDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor),
-
-            settingsDrawer.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor),
-            settingsDrawer.leadingAnchor.constraint(equalTo: topBarContainer.leadingAnchor),
-            settingsDrawer.trailingAnchor.constraint(equalTo: topBarContainer.trailingAnchor),
-            settingsDrawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor)
+            drawer.topAnchor.constraint(equalTo: topBarContainer.bottomAnchor),
+            drawer.leadingAnchor.constraint(equalTo: topBarContainer.leadingAnchor),
+            drawer.trailingAnchor.constraint(equalTo: topBarContainer.trailingAnchor),
+            drawer.bottomAnchor.constraint(equalTo: keysSurface.bottomAnchor)
         ])
+        return drawer
     }
 
     private func setupCallout() {
@@ -704,7 +690,6 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             ? UIColor.white.withAlphaComponent(0.65).cgColor
             : UIColor.systemBlue.withAlphaComponent(0.65).cgColor
 
-        emojiDrawer.applyTheme(isDark: dark)
         backspaceScrubBar.applyTheme(isDark: dark)
         deletePreviewView.backgroundColor = dark
             ? UIColor(white: 0.14, alpha: 0.94)
@@ -721,6 +706,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             )
         } else if drawerMode == .settings {
             settingsDrawer.update(settings: settings, isDark: dark)
+        } else if drawerMode == .emoji {
+            emojiDrawer.applyTheme(isDark: dark)
         }
     }
 
@@ -1087,61 +1074,26 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     // MARK: - Unified Multi-Touch Responder
     private func surfaceTouchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-        dismissAlternatives()
+        // A second finger must not type while the delete slider covers the keys.
+        guard backspaceScrubState == nil else { return }
 
-        for touch in touches {
-            // True two-thumb rollover: commit any pending key (or already-triggered flick) in strict
-            // chronological touch-down order BEFORE resolving the new key so rapid typing across
-            // letters, numbers, symbols, comma, period and space never reorders!
-            let orderedSessions = activeSessions.values
-                .filter { !$0.committed }
-                .sorted { $0.startTime < $1.startTime }
-            for existing in orderedSessions {
-                if existing.mode == .flick && existing.flickTriggered,
-                   let flickGlyph = visibleFlickLabel(for: existing.initialKey.spec) {
-                    lastRollover = Date()
+        // A Set has no order, so two thumbs landing in one event are sorted by their own time.
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            // Two-thumb rollover: whatever the earlier fingers mean is typed BEFORE the new key,
+            // so fast overlapping taps, flicks, swipes and deletes never reorder.
+            for existing in activeSessions.values.sorted(by: { $0.startTime < $1.startTime })
+            where !existing.committed && existing.mode != .cursorScrub && existing.initialKey.spec.kind != .dismiss {
+                lastRollover = Date()
+                if existing.initialKey.spec.kind == .shift, shiftState == .shifted,
+                   case .character? = nearestKey(to: touch.location(in: keysSurface))?.spec.kind {
+                    // Shift + letter at an automatic capital keeps Shift on instead of toggling it off.
                     existing.committed = true
-                    existing.initialKey.setPressed(false)
-                    existing.initialKey.resetFlick(committed: true)
-                    if flickGlyph == "!" || flickGlyph == "?" {
-                        insertPunctuation(flickGlyph)
-                    } else {
-                        insertKeyText(flickGlyph)
-                    }
-                    scheduleDeferredRefresh()
-                    continue
+                    isShiftManual = true
+                } else {
+                    finish(existing, at: existing.lastPoint)
                 }
-                guard existing.mode == .pending else { continue }
-                switch existing.initialKey.spec.kind {
-                case .backspace, .dismiss:
-                    break
-                case .shift:
-                    // Chording Shift + letter at an auto-capitalized sentence start should KEEP
-                    // Shift active instead of toggling it off to lowercase (matches native iOS).
-                    lastRollover = Date()
-                    existing.committed = true
-                    existing.currentKey.setPressed(false)
-                    let incomingPoint = touch.location(in: keysSurface)
-                    let incomingIsLetter: Bool = {
-                        guard let target = nearestKey(to: incomingPoint, adaptive: false),
-                              case .character = target.spec.kind else { return false }
-                        return true
-                    }()
-                    if incomingIsLetter && shiftState == .shifted {
-                        isShiftManual = true
-                    } else {
-                        commitTap(for: existing)
-                    }
-                    scheduleDeferredRefresh()
-                default:
-                    lastRollover = Date()
-                    existing.committed = true
-                    existing.currentKey.setPressed(false)
-                    commitTap(for: existing)
-                    // Defer suggestion/autocorrect refresh off the critical touchesBegan path
-                    // so rapid overlapping thumb taps never stall or drop!
-                    scheduleDeferredRefresh()
-                }
+                // Keep suggestion work off the touch-down path.
+                scheduleDeferredRefresh()
             }
 
             let point = touch.location(in: keysSurface)
@@ -1192,9 +1144,13 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let totalDist = hypot(dx, dy)
 
             // Spacebar trackpad cursor scrubbing.
-            if session.initialKey.spec.kind == .space && (abs(dx) > 12 || session.mode == .cursorScrub) {
-                session.mode = .cursorScrub
-                hideCallout()
+            // A quick sloppy tap is still a space: it takes a hold or a clear drag to move the caret.
+            if session.initialKey.spec.kind == .space,
+               session.mode == .cursorScrub || abs(dx) > 28 || (abs(dx) > 12 && CACurrentMediaTime() - session.startTime > 0.25) {
+                if session.mode != .cursorScrub {
+                    session.mode = .cursorScrub
+                    session.lastScrubX += dx > 0 ? 12 : -12
+                }
                 let step: CGFloat = 10.5
                 let delta = point.x - session.lastScrubX
                 if abs(delta) >= step {
@@ -1278,7 +1234,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
                     session.initialKey.resetFlick(committed: false)
                     if longPressOwner == id { cancelLongPress() }
                     hideCallout()
-                    session.initialKey.setPressed(false)
+                    session.currentKey.setPressed(false)
                     if session.points.count < 2 {
                         session.points = [session.startPoint, point]
                     }
@@ -1345,96 +1301,95 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func surfaceTouchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
-        var didMutate = false
-        for touch in touches {
-            let id = ObjectIdentifier(touch)
-            guard let session = activeSessions.removeValue(forKey: id) else { continue }
-            if longPressOwner == id { cancelLongPress() }
-            // Lifting one thumb must not hide the preview of the key under the other.
-            if calloutKey === session.currentKey { hideCallout() }
-            session.currentKey.setPressed(false)
-            session.initialKey.setPressed(false)
-            let committedFlick = (session.mode == .flick && session.flickTriggered)
-            session.initialKey.resetFlick(committed: committedFlick)
-
-            if session.committed { continue }
-
-            switch session.mode {
-            case .backspaceRepeat:
-                let repeatFired = session.backspaceRepeatFired
-                if backspaceOwner == id { stopBackspaceRepeat() }
-                // Focus may have moved to another field while the key was held.
-                // Compare directly so nil == nil still deletes inside Spotlight/transient fields.
-                if !repeatFired, safeDocumentID(of: textDocumentProxy) == session.document {
-                    performBackspace()
+        for touch in touches.sorted(by: { $0.timestamp < $1.timestamp }) {
+            guard let session = activeSessions.removeValue(forKey: ObjectIdentifier(touch)) else { continue }
+            if !session.committed {
+                finish(session, at: touch.location(in: keysSurface))
+                scheduleDeferredRefresh()
+            } else if session.initialKey.spec.kind == .shift {
+                session.initialKey.setPressed(false)
+                // Shift was held for the letters typed meanwhile. A letter still down keeps its capital.
+                if shiftState == .shifted, !activeSessions.values.contains(where: { !$0.committed }) {
+                    isShiftManual = false
+                    setShiftStateInPlace(.lowercase)
+                    updateAutoCapitalization()
                 }
-
-            case .backspaceScrub:
-                finishBackspaceScrub(commit: true)
-
-            case .cursorScrub:
-                break
-
-            case .longPressPopup:
-                if let index = highlightedAlternate, alternateButtons.indices.contains(index),
-                   let text = alternateButtons[index].currentTitle {
-                    insertAlternate(text)
-                }
-
-            case .flick:
-                if session.flickTriggered, let flickGlyph = visibleFlickLabel(for: session.initialKey.spec) {
-                    if flickGlyph == "!" || flickGlyph == "?" {
-                        insertPunctuation(flickGlyph)
-                    } else {
-                        insertKeyText(flickGlyph)
-                    }
-                } else {
-                    commitTap(for: session)
-                }
-                didMutate = true
-
-            case .swipe:
-                let endPoint = touch.location(in: keysSurface)
-                session.points.append(endPoint)
-                fadeOutSwipeTrail()
-                let span = hypot(endPoint.x - session.startPoint.x, endPoint.y - session.startPoint.y)
-                var arcLen: CGFloat = 0
-                if session.points.count >= 2 {
-                    for i in 1..<session.points.count {
-                        arcLen += hypot(
-                            session.points[i].x - session.points[i - 1].x,
-                            session.points[i].y - session.points[i - 1].y
-                        )
-                    }
-                }
-                let minSwipeSpan = max(42.0, averageLetterKeyWidth * 1.15)
-                let minSwipeArc = max(48.0, averageLetterKeyWidth * 1.35)
-                if (span >= minSwipeSpan || arcLen >= minSwipeArc) && finishSwipeGesture(points: session.points) {
-                    // Accepted SHARK2 swipe word.
-                } else {
-                    // Never drop or mis-decode an accidental short glide during rapid tap typing.
-                    commitTap(for: session)
-                }
-                didMutate = true
-
-            case .pending:
-                commitTap(for: session)
-                didMutate = true
             }
         }
-
         if activeSessions.isEmpty {
             stopBackspaceRepeat()
             hideCallout()
         }
-        if didMutate {
-            scheduleDeferredRefresh()
+    }
+
+    /// Types what a touch means. Both lifting it and another finger landing end here, exactly once.
+    private func finish(_ session: TouchSession, at point: CGPoint) {
+        session.committed = true
+        if longPressOwner == session.id { cancelLongPress() }
+        if backspaceOwner == session.id { stopBackspaceRepeat() }
+        // Lifting one thumb must not hide the preview of the key under the other.
+        if calloutKey === session.currentKey { hideCallout() }
+        session.currentKey.setPressed(false)
+        session.initialKey.setPressed(false)
+        session.initialKey.resetFlick(committed: session.mode == .flick && session.flickTriggered)
+
+        switch session.mode {
+        case .backspaceRepeat:
+            // Focus may have moved to another field while the key was held.
+            // Compare directly so nil == nil still deletes inside Spotlight/transient fields.
+            if !session.backspaceRepeatFired, safeDocumentID(of: textDocumentProxy) == session.document {
+                performBackspace()
+            }
+
+        case .backspaceScrub:
+            // A tap that slipped a little to the left is still a tap.
+            let slipped = backspaceScrubState?.didSelect == false && session.startPoint.x - point.x < 24
+            finishBackspaceScrub(commit: true)
+            if slipped { performBackspace() }
+
+        case .cursorScrub:
+            break
+
+        case .longPressPopup:
+            guard alternatePopupView != nil else { break } // Holding 123 opens settings instead.
+            if let index = highlightedAlternate, alternateLabels.indices.contains(index),
+               let text = alternateLabels[index].text {
+                insertAlternate(text)
+            } else {
+                dismissAlternatives()
+                commitTap(for: session)
+            }
+
+        case .flick:
+            if session.flickTriggered, let flickGlyph = visibleFlickLabel(for: session.initialKey.spec) {
+                if flickGlyph == "!" || flickGlyph == "?" {
+                    insertPunctuation(flickGlyph)
+                } else {
+                    insertKeyText(flickGlyph)
+                }
+            } else {
+                commitTap(for: session)
+            }
+
+        case .swipe:
+            session.points.append(point)
+            fadeOutSwipeTrail()
+            let span = hypot(point.x - session.startPoint.x, point.y - session.startPoint.y)
+            let arcLen = zip(session.points, session.points.dropFirst()).reduce(0) { $0 + hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y) }
+            let isLongEnough = span >= max(42.0, averageLetterKeyWidth * 1.15) || arcLen >= max(48.0, averageLetterKeyWidth * 1.35)
+            // Never drop or mis-decode an accidental short glide during rapid tap typing.
+            if !(isLongEnough && finishSwipeGesture(points: session.points)) {
+                commitTap(for: session)
+            }
+
+        case .pending:
+            commitTap(for: session)
         }
     }
 
     private func surfaceTouchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         hideCallout()
-        fadeOutSwipeTrail()
+        if swipeTrailLayer.opacity > 0 { fadeOutSwipeTrail() }
         var didMutate = false
         for touch in touches {
             let id = ObjectIdentifier(touch)
@@ -1467,14 +1422,20 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         }
     }
 
+    private var isShiftHeld: Bool {
+        activeSessions.values.contains { $0.initialKey.spec.kind == .shift }
+    }
+
     private func commitTap(for session: TouchSession) {
         let key = session.currentKey
         swipedWord = nil
+        // Only two Shift taps in a row mean Caps Lock, not Shift, letter, Shift.
+        if key.spec.kind != .shift { lastShiftTapTime = .distantPast }
         switch key.spec.kind {
         case .character(let text):
             insertKeyText(text)
             typedWordDocument = cachedTraitsDocID ?? safeDocumentID(of: textDocumentProxy)
-            if shiftState == .shifted {
+            if shiftState == .shifted && !isShiftHeld {
                 setShiftStateInPlace(.lowercase)
             }
 
@@ -1664,13 +1625,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         let before = proxy.documentContextBeforeInput
         guard before != nil || !proxy.hasText else { return (nil, nil, nil) }
         let after = proxy.documentContextAfterInput
+        shadowAfter = after?.hashValue
         guard let docID = safeDocumentID(of: proxy) else {
             return (nil, before, after)
         }
         if updateShadow {
             syncShadowBefore(before, document: docID)
         }
-        let ctx = EditContext(document: docID, before: (before ?? "").hashValue, after: after?.hashValue)
+        let ctx = EditContext(document: docID, before: String((before ?? "").suffix(80)), after: shadowAfter)
         return (ctx, before, after)
     }
 
@@ -1703,10 +1665,9 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     private func moveCursor(by offset: Int) {
         resetEditingState()
         shadowBefore = ""
+        shadowDocumentID = nil
         textDocumentProxy.adjustTextPosition(byCharacterOffset: offset)
-        updateAutoCapitalization()
-        refreshSuggestions()
-        refreshTopBar()
+        scheduleDeferredRefresh()
     }
 
     private func insertText(_ text: String) {
@@ -1723,7 +1684,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             let nextBefore = shadowBefore + text
             syncShadowBefore(nextBefore, document: docID)
             historyTracker.recordInsert(text)
-            historyContext = EditContext(document: docID, before: nextBefore.hashValue, after: nil)
+            historyContext = EditContext(document: docID, before: shadowBefore, after: shadowAfter)
             return
         }
 
@@ -1746,8 +1707,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             historyTracker.recordInsert(text)
             historyContext = EditContext(
                 document: original.document,
-                before: nextBefore.hashValue,
-                after: pre.after?.hashValue
+                before: shadowBefore,
+                after: shadowAfter
             )
             return
         }
@@ -1955,6 +1916,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
         if newIndex != state.selectedStopIndex {
             state.selectedStopIndex = newIndex
+            state.didSelect = true
             backspaceScrubState = state
             if settings.enableHaptics {
                 impactGenerator.impactOccurred(intensity: 0.36)
@@ -2062,7 +2024,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             // When the top bar is hidden, skip suggestion UI work entirely so Spotlight/Messages stay silky fast.
             guard self.shouldShowTopBar else {
                 if !self.isShiftManual && self.currentPage == .letters && self.shiftState != .capsLocked {
-                    self.updateAutoCapitalization(usingBefore: self.shadowBefore)
+                    self.updateAutoCapitalization(usingBefore: self.shadowDocumentID == nil ? nil : self.shadowBefore)
                 }
                 return
             }
@@ -2072,7 +2034,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     }
 
     private func updateAutoCapitalization(usingBefore suppliedBefore: String? = nil) {
-        guard currentPage == .letters, shiftState != .capsLocked, !isShiftManual else { return }
+        guard currentPage == .letters, shiftState != .capsLocked, !isShiftManual, !isShiftHeld else { return }
         refreshFieldTraitsIfNeeded()
         let type = cachedAutocapType
         let before = suppliedBefore ?? textDocumentProxy.documentContextBeforeInput ?? ""
@@ -2099,7 +2061,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             }
         }
         if !isShiftManual && currentPage == .letters && shiftState != .capsLocked {
-            updateAutoCapitalization(usingBefore: snap.before ?? "")
+            updateAutoCapitalization(usingBefore: snap.before)
         }
         let context = snap.context
         if let swipedWord, let context, context == suggestionContext,
@@ -2318,14 +2280,15 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         stack.spacing = 2
 
         for alt in alts {
-            let button = UIButton(type: .system)
-            button.setTitle(alt, for: .normal)
-            button.titleLabel?.font = .systemFont(ofSize: alt.count > 2 ? 13 : 19, weight: .medium)
-            button.setTitleColor(isDarkTheme ? .white : .label, for: .normal)
-            button.layer.cornerRadius = 8
-            button.addAction(UIAction { [weak self] _ in self?.insertAlternate(alt) }, for: .touchUpInside)
-            stack.addArrangedSubview(button)
-            alternateButtons.append(button)
+            let label = UILabel()
+            label.text = alt
+            label.textAlignment = .center
+            label.font = .systemFont(ofSize: alt.count > 2 ? 13 : 19, weight: .medium)
+            label.textColor = isDarkTheme ? .white : .label
+            label.layer.cornerRadius = 8
+            label.clipsToBounds = true
+            stack.addArrangedSubview(label)
+            alternateLabels.append(label)
         }
 
         popup.addSubview(stack)
@@ -2343,19 +2306,19 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     /// Slide-to-select, as on the system keyboard: the nearest option above the finger lights up.
     private func highlightAlternate(at point: CGPoint) {
-        guard let popup = alternatePopupView, !alternateButtons.isEmpty else { return }
+        guard let popup = alternatePopupView, !alternateLabels.isEmpty else { return }
         let fraction = (point.x - popup.frame.minX) / max(1, popup.frame.width)
-        let index = max(0, min(alternateButtons.count - 1, Int(fraction * CGFloat(alternateButtons.count))))
+        let index = max(0, min(alternateLabels.count - 1, Int(fraction * CGFloat(alternateLabels.count))))
         let next = point.y < popup.frame.maxY + 70 ? index : nil
         guard next != highlightedAlternate else { return }
         highlightedAlternate = next
-        for (i, button) in alternateButtons.enumerated() {
-            button.backgroundColor = i == next ? UIColor.systemBlue.withAlphaComponent(0.55) : .clear
+        for (i, label) in alternateLabels.enumerated() {
+            label.backgroundColor = i == next ? UIColor.systemBlue.withAlphaComponent(0.55) : .clear
         }
     }
 
     private func dismissAlternatives() {
-        alternateButtons.removeAll()
+        alternateLabels.removeAll()
         highlightedAlternate = nil
         alternatePopupView?.removeFromSuperview()
         alternatePopupView = nil
@@ -2403,9 +2366,14 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         drawerMode = (drawerMode == mode) ? .none : mode
         clipboardStatusMessage = nil
         keysSurface.isHidden = (drawerMode != .none)
-        clipboardDrawer.isHidden = (drawerMode != .clipboard)
-        emojiDrawer.isHidden = (drawerMode != .emoji)
-        settingsDrawer.isHidden = (drawerMode != .settings)
+        openDrawer?.isHidden = true
+        switch drawerMode {
+        case .none: openDrawer = nil
+        case .clipboard: openDrawer = clipboardDrawer
+        case .emoji: openDrawer = emojiDrawer
+        case .settings: openDrawer = settingsDrawer
+        }
+        openDrawer?.isHidden = false
         applyHeightConstraint()
 
         if drawerMode == .clipboard {

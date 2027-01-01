@@ -149,6 +149,7 @@ final class KeyboardTopBarView: UIView {
                         button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
                         button.setTitleColor(normalColor, for: .normal)
                         button.setTitleColor(normalColor.withAlphaComponent(0.30), for: .disabled)
+                        button.setTitleColor(normalColor.withAlphaComponent(0.40), for: .highlighted)
                         button.backgroundColor = .clear
                     }
                 }
@@ -337,7 +338,7 @@ final class KeyboardTopBarView: UIView {
             if index > 0 {
                 container.addArrangedSubview(makeDivider())
             }
-            let button = UIButton(type: .system)
+            let button = UIButton(type: .custom) // `.system` fades every title change in from blank.
             button.tag = index
             button.titleLabel?.font = .systemFont(ofSize: 16.5, weight: .regular)
             button.titleLabel?.lineBreakMode = .byTruncatingTail
