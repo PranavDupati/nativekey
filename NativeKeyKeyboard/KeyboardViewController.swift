@@ -351,7 +351,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         super.textDidChange(textInput)
         let docID = safeDocumentID(of: textDocumentProxy)
         if let docID, docID == cachedTraitsDocID,
-           (CACurrentMediaTime() - lastLocalMutationTime) < 0.25 {
+           isOwnEditRecent {
             // Host echo of our own rapid keystroke in the same field: keep cached traits warm
             // so the next letter stays on the 1-XPC fast path, and coalesce refreshes off-path.
             scheduleDeferredRefresh()
@@ -1334,8 +1334,11 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     /// Types the keys still held before something replaces the keys under them.
     private func finishHeldCharacters() {
         for session in activeSessions.values.sorted(by: { $0.startTime < $1.startTime })
-        where !session.committed && session.mode == .pending {
-            if case .character = session.initialKey.spec.kind { finish(session, at: session.lastPoint) }
+        where !session.committed && (session.mode == .pending || session.mode == .flick) {
+            switch session.initialKey.spec.kind {
+            case .character, .comma, .period, .space: finish(session, at: session.lastPoint)
+            default: break
+            }
         }
     }
 
@@ -1572,8 +1575,10 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
             return false
         }
         let docID = safeDocumentID(of: textDocumentProxy)
-        let hostBefore = textDocumentProxy.documentContextBeforeInput
-        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (docID != nil && shadowDocumentID == docID ? shadowBefore : "")
+        // Right after a key the host may still show the text without it, and correcting that would eat a letter.
+        let hasShadow = docID != nil && shadowDocumentID == docID
+        let hostBefore = hasShadow && isOwnEditRecent ? nil : textDocumentProxy.documentContextBeforeInput
+        let before = (hostBefore?.isEmpty == false) ? (hostBefore ?? "") : (hasShadow ? shadowBefore : "")
         guard let currentWord = AutocorrectEngine.candidate(in: before) else {
             return false
         }
@@ -1722,6 +1727,8 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
         clearPendingEdits()
     }
 
+    private var isOwnEditRecent: Bool { CACurrentMediaTime() - lastLocalMutationTime < 0.25 }
+
     private func validateHistory() {
         if let historyContext, historyContext != editContext {
             resetEditingState()
@@ -1792,7 +1799,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     // A suggestion or history operation may outlive the text it was created for.
     @discardableResult
     private func replaceSuffix(_ old: String, with new: String, recording: Bool = true) -> Bool {
-        let pre = readEditSnapshot()
+        let pre = readEditSnapshot(updateShadow: false)
         guard let context = pre.context, old.isEmpty || pre.before?.hasSuffix(old) == true else {
             resetEditingState()
             return false
@@ -1839,7 +1846,7 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
 
     private func handleSpaceTap() {
         let now = Date()
-        validateHistory()
+        if !isOwnEditRecent { validateHistory() }
         if settings.doubleSpacePeriod, historyContext != nil,
            now.timeIntervalSince(lastSpaceTapTime) < 0.6,
            let before = textDocumentProxy.documentContextBeforeInput,
@@ -2637,16 +2644,17 @@ final class KeyboardViewController: UIInputViewController, KeyboardTopBarDelegat
     func settingsDrawerDidSetShortcutPlacement(_ action: TopBarAction, placement: ShortcutPlacement) {
         settings.leftPinnedActions.removeAll { $0 == action }
         settings.rightPinnedActions.removeAll { $0 == action }
-        // Hybrid shows only this many per side, so a new pin replaces the oldest visible one.
-        let visible = settings.topBarMode == .hybrid ? (isFloatingPadMode ? 1 : 2) : Int.max
-        func pin(_ list: inout [TopBarAction]) {
+        let mode = settings.topBarMode, isFloatingPad = isFloatingPadMode
+        // The bar shows only so many, so a new pin replaces the oldest visible one.
+        func pin(_ list: inout [TopBarAction], other: Int) {
+            let visible = mode == .hybrid ? (isFloatingPad ? 1 : 2) : max(1, (isFloatingPad ? 5 : 7) - other)
             if list.count >= visible { list.removeFirst() }
             list.insert(action, at: min(visible - 1, list.count))
         }
         switch placement {
         case .off: break
-        case .left: pin(&settings.leftPinnedActions)
-        case .right: pin(&settings.rightPinnedActions)
+        case .left: pin(&settings.leftPinnedActions, other: settings.rightPinnedActions.count)
+        case .right: pin(&settings.rightPinnedActions, other: settings.leftPinnedActions.count)
         }
         SharedStore.shared.saveSettings(settings)
         settingsDrawer.update(settings: settings, isDark: isDarkTheme)

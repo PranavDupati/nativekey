@@ -4,10 +4,10 @@ A free, open-source, **100% offline** custom keyboard for **iOS 26/27** and **iP
 
 ## Features
 - **Native iOS 27 & iPadOS 27 Liquid Glass look**: Uses Apple's real native keyboard sheet transparently (no double borders or bottom seams), single-layer translucent keycaps, delicate vertical dividers, and an unobstructed bottom row for iOS's native Emoji & Dictation icons.
-- **Dedicated `,` and `.` keys** beside the spacebar (with long-press punctuation/domain popups: `; : ! ? ' "` and `… ? ! .com .org .io`).
+- **Dedicated `,` and `.` keys** beside the spacebar, or in row 3 on a full-width iPad (with long-press punctuation/domain popups: `; : ! ? ' "` and `… ? ! .com .org .io`).
 - **Pull-down key flicks on BOTH iPhone & iPad**: Quickly flick down on any key to insert numbers & symbols (`Q→1..P→0`, `A→@..L→"`, `Z→%..M→:`, `,→!`, `.→?`).
 - **Built-in offline swipe typing**: Smooth glowing trail ribbon + on-device SHARK2 SIMD path matching against a curated English lexicon and the top 16,500 SymSpell frequency priors (zero network calls).
-- **Multi-touch typing engine**: True two-thumb rollover, nearest-key Voronoi hit-testing, zero-rebuild Shift/Auto-Cap, and key preview callouts for all keys.
+- **Multi-touch typing engine**: True two-thumb rollover, nearest-key Voronoi hit-testing, zero-rebuild Shift/Auto-Cap, and key preview callouts for character keys.
 - **Customizable top bar (Left & Right sides)**: Switch between **Predictions**, **Hybrid Bar**, and **Pinned Shortcuts** (`Clipboard`, `Undo`, `Redo`, `Paste`, `Copy`, `Jump Back`, `Cursor Left/Right`, `Emoji`, `Suggestions`, `Hide`).
 - **Local Clipboard History**: Pin favorites, deduplicate, delete, clear unpinned, and tap to insert — strictly on-device.
 - **iPadOS optimizations**: Edge-to-edge Portrait & Landscape layouts, 5 word suggestions, wide Return/Search key, double Shift, Dismiss key, plus an in-extension draggable compact floating card mode.
